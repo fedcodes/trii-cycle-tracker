@@ -1,0 +1,526 @@
+[
+  {
+    "version": "3.20.5",
+    "tag": "Review",
+    "date": "",
+    "items": [
+      "Se habilita mercado secundario de SiRenta",
+      "Nueva imagen para fondo SiRenta y agregar nuevo status partially_cancelled",
+      "Gestionar el estado cancelado en el mercado secundario SiRenta en la pestaña “Movimientos” del fondo",
+      "CDT’s con rendimientos periódicos",
+      "Nuevo Stock Profile"
+    ],
+    "fixes": [
+      "Cambiar texto de permanencia mínima y estilos del botón de cancelar intención en Mercado Secundario de SiRenta",
+      "Ajustes de QA en Rentar saldo para refrescar el estado en el Home al activar o cambiar el switch y quitar el texto legal duplicado en Perú",
+      "Mejoras en el flujo de rentar saldo para que pida en Peru el registro y perfilamiento en Blum",
+      "Abrir deeplinks desde notificaciones push",
+      "Corrige una fuga de suscripción del mercado local en la pantalla Invertir"
+    ]
+  },
+  {
+    "version": "3.20.2",
+    "tag": "Live",
+    "date": "Dic 3, 2026",
+    "items": [
+      "Centrar el empty state del portafolio con el copy “Suma un nuevo producto”",
+      "Limitar el bottom sheet de “Mi inversión” al título y su ícono.",
+      "Actualizar Alcista/Bajista en el glosario y evita el crash de getCommunity cuando falta community en la config.",
+      "Activar/Desactivar Splash desde Firebase",
+      "Mostrar pantalla de validación de datos si el usuario no es full en movimientos"
+    ],
+    "fixes": [
+      "Solución de error que no permitía depositar en CDT desde la pantalla depositar",
+      "Corrige el login con Face ID esperando los feature flags del país y evitando intentos de login duplicados",
+      "Corrige el onboarding para mostrar el error real (sesión expirada o fallo de envío) en vez de culpar al número de teléfono, y lo reporta a Crashlytics",
+      "Ajusta el precio límite prellenado a la banda de precios en acciones locales",
+      "Corrige que \"Cambiar destino\" reactivara la renovación de un CDT MiBanco ya desactivada",
+      "Las órdenes límite de acciones de EE. UU. no fraccionables ahora se envían como day en vez de ioc",
+      "Valor cash_account como destino de CDT para la opción “Disponible (saldo trii)”"
+    ]
+  },
+  {
+    "version": "3.19.8",
+    "date": "Nov 23, 2026",
+    "items": [
+      "Nuevo flujo de ‘Tarifas’",
+      "Eliminar el límite de alertas en CO para usuarios trii Pro",
+      "Quitar límite en ‘favoritos’",
+      "Habilitar navegación para ver detalle de un Stock desde movimientos"
+    ],
+    "fixes": [
+      "Validar estado del usuario para que solo permita realizar depósitos desde la pantalla vacía de movimientos si es full",
+      "Corrección textos PEP"
+    ]
+  },
+  {
+    "version": "3.19.7",
+    "date": "Nov 17, 2026",
+    "items": [
+      "Agregar y actualizar asset de X en el menú",
+      "Wrap de bolsa millonaria",
+      "Selector de dividendos",
+      "Solicitar los valores de activos/pasivos/ingresos/gastos incluso si el usuario adjuntó declaración de renta en Vinculación Completa",
+      "Actualización de horario para retiro con comprobante en Peru y eliminada la opción de depositar con SWIFT"
+    ],
+    "fixes": [
+      "Ajuste de onboarding en PE (feature ‘full_validation_pe_catalogs’)",
+      "“Usar todo” ahora actualiza el monto con el teclado abierto",
+      "Las compras de acciones de EE. UU. ahora validan el saldo con el poder de compra de la cuenta USA (incidente 337)."
+    ]
+  },
+  {
+    "version": "3.19.5",
+    "date": "Nov 10, 2026",
+    "items": [
+      "Rediseño de Movimientos",
+      "Actualizar la lista de los últimos 3 movimientos en el home con el nuevo rediseño",
+      "Depósitos inmediatos en Peru",
+      "Agregar fees por rangos para usuario pro y no-pro en eventos especiales",
+      "Limitar cada cambio a 25.000 USD en venta/compra",
+      "Umbral de compra configurable y venta total límite por flujo normal",
+      "Filtro “Otros” en Acciones USA (Non trade activities) y orientación de flechas de depósito y retiro igual que el home",
+      "Precios de Stock en favoritos (home) y envío de eventos a meta"
+    ],
+    "fixes": [
+      "Corrección de crash al leer la configuración de planes desde Firestore + se activa R8 en builds de release resolviendo la advertencia de Google Play por ofuscación insuficiente.",
+      "Corrige el botón “Previsualizar orden” deshabilitado en órdenes límite de acciones de EE. UU.",
+      "Retiene la instalación de Adjust en iOS hasta que el usuario responda el aviso de seguimiento, para que no quede como “No User Consent” cuando sí autoriza",
+      "Mantener el bottom sheet para agregar cupones encima del teclado"
+    ]
+  },
+  {
+    "version": "3.18.1",
+    "date": "Oct 24, 2026",
+    "items": [
+      "Nuevo portafolio",
+      "Mejoras en la apertura de enlaces: ahora llevan a la pantalla correcta aunque la app esté cerrada, en segundo plano o requiera iniciar sesión",
+      "Nuevo diseño de tabs en ordenes US",
+      "Nuevo campo de 'Tipo de orden' en el resumen de la orden.",
+      "Descripción del monto ahorrado si se pasa a tii Pro en el resumen de la orden.",
+      "Nuevos estilos de Cards de beneficios para trii Pro"
+    ]
+  },
+  {
+    "version": "3.17.5",
+    "date": "Oct 20, 2026",
+    "items": [],
+    "fixes": [
+      "Pedir cuenta validada para invertir en un CDT",
+      "Actualización link contrato de intermediación y documentación Kallpa SAB",
+      "Mostrar carrusel de tarjetas promocionales para el home de BM"
+    ]
+  },
+  {
+    "version": "3.17.2",
+    "date": "Oct 15, 2026",
+    "items": [
+      "Agregar comisión a ordenes US"
+    ],
+    "fixes": [
+      "Evita identificar en PostHog a usuarios anónimos con ID vacío, manteniendo la captura de atribución anónima",
+      "Corrige cantidad, límites y validación de saldo al editar órdenes; TP/SL detrás de feature flag",
+      "Multi país: Cuando no soy triipro, mostrar el ahorro de comisión en acciones locales CO: $ 7.437,5 PE: S/ 6.25 CL: $ 995,0",
+      "Multi país: Colocar en enteros el número de acciones, no 2.0, 10.0, etc. En el mercado local se usan fracciones. 1. Número de acciones en colocación de la orden 2. Número de acciones al colocar la orden 3. Portafolio 4. Mi inversión.",
+      "Home: 1. Colocar el btn \"Crear mi cuenta en USA\" en color pro, solo cuando es triipro 2. El logo de triipro debe ser blanco (letras y árbol) 3. Los textos de los botones van centrados",
+      "Alinear el cálculo de rentabilidad con el valor actual en acciones y la web",
+      "Permitir adjuntar documentos sin necesidad de especificar extensiones en vinculación completa"
+    ]
+  },
+  {
+    "version": "3.16.3",
+    "date": "Oct 3, 2026",
+    "items": [
+      "Agregar tracking de atribución.",
+      "Ocultar 'Órdenes permanentes' en Stop y Take."
+    ],
+    "fixes": [
+      "Corregir posición y listado del ranking de Bolsa Millonaria.",
+      "Corregir nombres de las ligas en Bolsa Millonaria.",
+      "Corregir total del home y portafolio de Bolsa Millonaria.",
+      "Corregir error de disponible en el home de bolsa millonaria."
+    ]
+  },
+  {
+    "version": "3.16.1",
+    "date": "Oct 1, 2026",
+    "items": [
+      "Bolsa Millonaria: nueva pantalla de inicio, ranking por ligas con premios y órdenes solo de mercado y límite."
+    ],
+    "fixes": [
+      "Cambio en el mensaje de retiro de CLP en Chile.",
+      "Corregir recibo de depósito en Perú.",
+      "Activar cuenta US al redimir regalos.",
+      "Permitir apellidos de 2 caracteres en Perú durante el registro.",
+      "Mejorar la lógica de precios para eventos especiales del mercado.",
+      "Agregar moneda a CDTs en portafolio de USD con saldo diferente."
+    ]
+  },
+  {
+    "version": "3.15.8",
+    "date": "Sep 25, 2026",
+    "items": [],
+    "fixes": [
+      "Corregir actualización de datos de mi banco cuando se renovaba cdt tuya.",
+      "Corrección de copy en funcionalidad de rentar saldo.",
+      "Activar el teclado automático al cambiar de divisa.",
+      "Permitir máximo 40 caracteres al especificar el origen en vinculación completa.",
+      "Corregir error en Perú cuando se cancelan las órdenes límite y no permanecen los 5 días hábiles.",
+      "Ocultar fondos de inversión desde Nequi.",
+      "Corregir total del portafolio en la pestaña de USA."
+    ]
+  },
+  {
+    "version": "3.15.7",
+    "date": "Sep 15, 2026",
+    "items": [
+      "Nuevas secciones de información en el detalle de fondos.",
+      "Aceptación de términos y condiciones para invertir en fondos.",
+      "Reestructuración del flujo de órdenes."
+    ],
+    "fixes": [
+      "Corregir el valor de la tasa de cambio con el mercado cerrado.",
+      "Permitir apellidos de 2 caracteres en Chile durante el registro.",
+      "En portafolio (multi país), agregar las descripciones de Portafolio y En canje.",
+      "Ajustes de espaciado en las secciones de preguntas frecuentes y tarifas.",
+      "Quitar la doble línea que aparece en el acordeón de preguntas.",
+      "SOLO en Acciones USA cuando el usuario aún no invierte, cambiar el texto \"Quiero ser accionista\" a \"Invertir sin comisión\".",
+      "Ajuste del texto \"Hacia tu cuenta\".",
+      "Corregir la opción de compartir comprobantes y extractos en iPad."
+    ]
+  },
+  {
+    "version": "3.15.5",
+    "date": "Sep 16, 2026",
+    "items": [
+      "Reestructuración del flujo de órdenes."
+    ],
+    "fixes": [
+      "En portafolio (multi país), agregar las descripciones de Portafolio y En canje.",
+      "Ajustes de espaciado en las secciones de preguntas frecuentes y tarifas.",
+      "Quitar la doble línea que aparece en el acordeón de preguntas.",
+      "SOLO en Acciones USA cuando el usuario aún no invierte, cambiar el texto \"Quiero ser accionista\" a \"Invertir sin comisión\".",
+      "Ajuste del texto \"Hacia tu cuenta\"."
+    ]
+  },
+  {
+    "version": "3.15.4",
+    "date": "Sep 11, 2026",
+    "items": [
+      "Rediseño y unificación en los 3 países las pantallas de depositar y retirar en fondos",
+      "Vinculación Completa/US Stocks: nuevos T&C de Alpaca",
+      "Evento para Redimir Cupón",
+      "Redondear a 2 decimales el valor de regalos",
+      "Incluir botón \"Descargar declaración\" en VC",
+      "Eventos BM"
+    ],
+    "fixes": [
+      "En onboarding de Bolsa Millonaria solicitar tipo y número de documento",
+      "Ocultar teclado en el flujo de 'Regalar acciones'",
+      "Ajuste de Bugs para alertas",
+      "Ajuste para hacer retiro total en fondos"
+    ]
+  },
+  {
+    "version": "3.14.1",
+    "date": "Sep 1, 2026",
+    "items": [
+      "Órdenes programadas para US Stocks",
+      "Órdenes permanentes",
+      "Rediseño pantalla de actualización de información",
+      "Parámetros de comisión para Eventos especiales de mercado"
+    ],
+    "fixes": [
+      "Gift Disclaimer",
+      "Nuevo parámetro para usar todos los decimales del quantity en CashBalance",
+      "Arreglado el botón de swap en la pantalla de Cambios",
+      "Corrección del guardado del país de nacimiento (country_born) con código ISO en Vinculación Completa",
+      "Mejora en calculo de balance",
+      "Actualización texto y formato moneda de tasa de cambio"
+    ]
+  },
+  {
+    "version": "3.12.5",
+    "date": "Ago 24, 2026",
+    "items": [],
+    "fixes": [
+      "Separador de miles para valor de entrada en cambios",
+      "Agregar T&C de corresponsalía con Vector Capital",
+      "Nuevo botón de Crear mi cuenta en USA",
+      "Actualizar cuenta de X a triilatam",
+      "Mejorar en el sub step de documento y lugar de nacimiento en Vinculación Completa"
+    ]
+  },
+  {
+    "version": "3.12.4",
+    "date": "Ago 19, 2026",
+    "items": [],
+    "fixes": [
+      "Redirigir videos educativos para aprender sobre inversiones",
+      "Ocultar indicadores económicos del menú",
+      "Cambio de orden de dividendos para ver más recientes primero",
+      "Solo mostrar 1 dirección de cambio en tasa de cambios"
+    ]
+  },
+  {
+    "version": "3.12.3",
+    "date": "Ago 14, 2026",
+    "items": [],
+    "fixes": [
+      "Corrección navegador en pantalla de confirmación de cambio renovación CDT",
+      "Validación de \"Mostrar menú de Romper límites de inversión”",
+      "Nuevos campos de tracking en los Fondos"
+    ]
+  },
+  {
+    "version": "3.12.2",
+    "date": "Ago 11, 2026",
+    "items": [],
+    "fixes": [
+      "Corrección botón cancelar demo de trii pro",
+      "Corrección en uso de valores en tiempo de real para Chile",
+      "Corrección deeplink para detalle de fondos",
+      "Validación solo Colombia para Bolsa Millonaria"
+    ]
+  },
+  {
+    "version": "3.12.1",
+    "date": "Ago 5, 2026",
+    "items": [
+      "Stock Gifting Events",
+      "Inscripción para Bolsa Millonaria"
+    ],
+    "fixes": [
+      "Actualizar overflow para las cards del portfolio en el home",
+      "Ocultar tabs de \"Movimientos\" en high yield cash si no existen datos",
+      "Navegación de Acciones US desde detalle movimientos",
+      "Mejoramiento limpieza de datos de dispositivo al cerrar sesión",
+      "Corrección acción compartir al finalizar transacción de acciones"
+    ]
+  },
+  {
+    "version": "3.11.3",
+    "date": "Ago 3, 2026",
+    "items": [
+      "Regalar acciones",
+      "Historial de búsqueda",
+      "Actualización términos y condiciones Perú",
+      "Nuevos campos vinculación: Fecha y lugar expedición cédula"
+    ],
+    "fixes": [
+      "Configuración regional en español para selectores de fecha nativos y orden del formato de fecha (dd/mm/yyyy)",
+      "Soporte para ver % de apertura en los fondos cerrados"
+    ]
+  },
+  {
+    "version": "3.10.3",
+    "date": "Jul 21, 2026",
+    "items": [
+      "Eventos corporativos",
+      "Cambio diseño discovery fondos",
+      "High Yield Cash",
+      "Nuevo diseño depositos y retiros fondos"
+    ]
+  },
+  {
+    "version": "3.9.3",
+    "date": "Jul 7, 2026",
+    "items": [
+      "Corrección bug navegación en validación de cuenta para Colombia",
+      "Corrección bugs US Stocks Colombia"
+    ]
+  },
+  {
+    "version": "3.9.2",
+    "date": "Jun 25, 2026",
+    "items": [
+      "Cashin Tarjeta de crédito",
+      "Logos Alpaca para Us Stocks Colombia"
+    ]
+  },
+  {
+    "version": "3.7.4",
+    "date": "Jun 14, 2026",
+    "items": [
+      "IPOs",
+      "Modificar órdenes",
+      "Corrección uso de tag para búsqueda de ETFs"
+    ]
+  },
+  {
+    "version": "3.6.6",
+    "date": "Jun 10, 2026",
+    "items": [
+      "Tipos de órdenes: Stop Loss y Take Profit",
+      "Nuevo Onboarding Blum",
+      "Proceso vinculación completa"
+    ]
+  },
+  {
+    "version": "3.6.0",
+    "date": "Jun 1, 2026",
+    "items": [
+      "Tipos de órdenes: Stop Loss y Take Profit",
+      "Nuevo Onboarding Blum"
+    ]
+  },
+  {
+    "version": "3.4.3",
+    "date": "May 27, 2026",
+    "items": [
+      "Tag para identificar vinculación completa",
+      "Corrección valor de time_in_force para órdenes límite (para evento se enviar valor en letras para US Stocks y en número para demás órdenes)",
+      "Corrección para permitir mover montos de CDTs finalizados a saldo disponible",
+      "Actualización librería de CustomerIO",
+      "Usar balance disponible para pago de usuarios en demo de Trii Pro"
+    ]
+  },
+  {
+    "version": "3.3.8",
+    "date": "May 20, 2026",
+    "items": [
+      "Flujo rentar balance con soporte para múltiples fondos",
+      "Corrección textos “Para participar en la oferta debes tener acciones cumplidas”",
+      "Corrección validación precio limite para operaciones especiales"
+    ]
+  },
+  {
+    "version": "3.3.5",
+    "date": "May 9, 2026",
+    "items": [
+      "Registro de eventos para Posthog",
+      "Nuevo texto para pago de dividendos “Trianual”",
+      "Demo TriiPro",
+      "Flujo rentar balance con soporte para múltiples fondos",
+      "Texto rentabilidad en pantalla de confirmar inversión en Fondo",
+      "Si estas bloqueado en Mibanco, permitir sacar CDTs de Tuya",
+      "Permitir decimales en el calendario de dividendos para CO"
+    ]
+  },
+  {
+    "version": "3.2.1",
+    "date": "Abr 27, 2026",
+    "items": [
+      "Cash in tarjeta de crédito",
+      "Corrección texto de tiempo de espera para retiros en Nequi",
+      "Corrección validación de montos en Stop Loss"
+    ]
+  },
+  {
+    "version": "3.1.4",
+    "date": "Abr 16, 2026",
+    "items": [
+      "Permite simular CDTs en Tuya sin tener el monto minimo",
+      "Eliminación de opción “Saldo en caja” para retiros de CDT de Mibanco",
+      "Lista de movimientos de operaciones especiales de mercado"
+    ]
+  },
+  {
+    "version": "3.1.2",
+    "date": "Abr 12, 2026",
+    "items": [
+      "Tags para listas de stocks locales (Tag comisión cero y top)",
+      "Ocultamiento condicional de información sensible (montos y descripciones) en la tabla de inversiones",
+      "Evento especial de mercado tipo recompra"
+    ]
+  },
+  {
+    "version": "3.0.56",
+    "date": "Abr 7, 2026",
+    "items": [
+      "iOS SDK 26",
+      "Android min version SDK 24, Android 7 (Nougat)",
+      "Actualización de navegación en home. Vuelve movimientos a navegación principal",
+      "Tag Subasta en las listas de stocks locales",
+      "Corrección valores de acciones con delay para usuarios sin trii pro",
+      "Estados finalizado para CDTs",
+      "Actualización versiones de GitHub Actions"
+    ]
+  },
+  {
+    "version": "3.0.54",
+    "date": "Mar 26, 2026",
+    "items": [
+      "Optimización pantalla de stock (soluciona efecto de carga que muestra valor -1)",
+      "Movimientos de dividendos",
+      "Opción de ocultar saldo se conserva al cerrar sesión",
+      "Elección de moneda local o US se conserva al navegar por la aplicación",
+      "Carrusel de banner para acciones locales y EE. UU",
+      "Sección CDT en descubre",
+      "Market hold para cambios en US Stocks Chile"
+    ]
+  },
+  {
+    "version": "3.0.51",
+    "date": "Mar 26, 2026",
+    "items": [
+      "SDK Meta",
+      "Conservar estado al ocultar saldo",
+      "Lista de acciones sube en prioridad en vista de invertir",
+      "Vuelve favoritos a la pantalla de inicio",
+      "Lista de movimientos individual para US Stocks",
+      "Filtros para ordenar acciones locales",
+      "Corrección de estilos en los banners",
+      "Corrección logos estirados al inicializar la app y actualizar slides de bienvenida"
+    ]
+  },
+  {
+    "version": "3.0.46",
+    "date": "Mar 5, 2026",
+    "items": [
+      "CDTs Tuya",
+      "Integración PostHog",
+      "Cartola de movimientos en Chile",
+      "Onboarding US Stocks",
+      "Correcciones validaciones de ordenes en US Stocks",
+      "Corrección problemas carga portafolio usuarios Perú",
+      "Corrección validaciones para términos y condiciones"
+    ]
+  },
+  {
+    "version": "3.0.36",
+    "date": "Feb 24, 2026",
+    "items": [
+      "Horarios de mercado para Fix 5.0",
+      "Actualización términos y condiciones Perú",
+      "Mejoras animación pantalla login",
+      "Mejoras en diseño de trii 3.0"
+    ]
+  },
+  {
+    "version": "3.0.31",
+    "date": "Feb 5, 2026",
+    "items": [
+      "Home completamente nuevo",
+      "Pantalla de inversiones rediseñada",
+      "Nuevo diseño en toda la app"
+    ]
+  },
+  {
+    "version": "2.72.51",
+    "date": "Dic 14, 2025",
+    "items": [
+      "Icono de navidad",
+      "Actualización de direcciones de Perú para fondos Blum",
+      "Se corrige validación de precios límites"
+    ]
+  },
+  {
+    "version": "2.72.38",
+    "date": "Nov 30, 2025",
+    "items": [
+      "Se elimina en los fondos en la tabla de rentabilidad los elementos duplicados",
+      "Se corrige el error del calculo de min y max para la cantidad de acciones en ordenes a mercado, que estaba tomando en cuenta el marketHoldPercentage 2 veces"
+    ]
+  },
+  {
+    "version": "2.72.37",
+    "date": "Nov 16, 2025",
+    "items": [
+      "Se arregla la pantalla de videos",
+      "Se pone en mas información del saldo el valor del marketHold que antes estaba quemado",
+      "Se corrige el error que no dejaba poner ninguna orden en cualquier tipo de subasta, ahora solo se puede orden limite en subasta",
+      "Se corrige el currency que se usa para el input y las validaciones"
+    ]
+  }
+]

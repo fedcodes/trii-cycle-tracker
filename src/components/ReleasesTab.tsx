@@ -37,6 +37,51 @@ function VersionTag({ tag, first }: { tag?: string; first: boolean }) {
   return <Pill fg="fg-3">Prod</Pill>;
 }
 
+const changeCount = (r: Release) => r.items.length + (r.fixes?.length ?? 0);
+
+function ChangeList({ list }: { list: string[] }) {
+  if (!list.length) return null;
+  return (
+    <ul
+      style={{
+        listStyle: "none",
+        padding: 0,
+        margin: 0,
+        display: "flex",
+        flexDirection: "column",
+        gap: 6,
+      }}
+    >
+      {list.map((it, i) => (
+        <li
+          key={i}
+          style={{
+            display: "flex",
+            gap: 10,
+            alignItems: "flex-start",
+            fontSize: 12,
+            color: "rgb(var(--fg-2))",
+            lineHeight: 1.45,
+          }}
+        >
+          <span
+            style={{
+              color: "rgb(var(--fg-4))",
+              marginTop: 1,
+              flexShrink: 0,
+              fontSize: 10,
+              fontWeight: 700,
+            }}
+          >
+            ·
+          </span>
+          <span>{it}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function ReleaseCard({
   release,
   isFirst,
@@ -133,7 +178,7 @@ function ReleaseCard({
               fontVariantNumeric: "tabular-nums",
             }}
           >
-            {release.date}
+            {release.date || "Sin fecha"}
           </div>
         </div>
       </div>
@@ -149,46 +194,28 @@ function ReleaseCard({
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <VersionTag tag={release.tag} first={isFirst} />
           <span style={{ fontSize: 11, color: "rgb(var(--fg-3))", fontWeight: 500 }}>
-            {release.items.length} cambio{release.items.length === 1 ? "" : "s"}
+            {changeCount(release)} cambio{changeCount(release) === 1 ? "" : "s"}
+            {release.fixes?.length ? ` · ${release.fixes.length} de bugs` : ""}
           </span>
         </div>
-        <ul
-          style={{
-            listStyle: "none",
-            padding: 0,
-            margin: 0,
-            display: "flex",
-            flexDirection: "column",
-            gap: 6,
-          }}
-        >
-          {release.items.map((it, i) => (
-            <li
-              key={i}
+        <ChangeList list={release.items} />
+        {release.fixes?.length ? (
+          <>
+            <div
               style={{
-                display: "flex",
-                gap: 10,
-                alignItems: "flex-start",
-                fontSize: 12,
-                color: "rgb(var(--fg-2))",
-                lineHeight: 1.45,
+                fontSize: 10,
+                fontWeight: 700,
+                letterSpacing: 0.4,
+                textTransform: "uppercase",
+                color: "rgb(var(--fg-3))",
+                marginTop: release.items.length ? 4 : 0,
               }}
             >
-              <span
-                style={{
-                  color: "rgb(var(--fg-4))",
-                  marginTop: 1,
-                  flexShrink: 0,
-                  fontSize: 10,
-                  fontWeight: 700,
-                }}
-              >
-                ·
-              </span>
-              <span>{it}</span>
-            </li>
-          ))}
-        </ul>
+              Solución de bugs
+            </div>
+            <ChangeList list={release.fixes} />
+          </>
+        ) : null}
       </div>
     </div>
   );
@@ -197,14 +224,15 @@ function ReleaseCard({
 function ReleasesSummary() {
   const total = RELEASES.length;
   const qa = RELEASES.filter((r) => r.tag === "QA").length;
-  const itemsThisCycle = RELEASES.slice(0, 3).reduce((s, r) => s + r.items.length, 0);
-  const nextRelease = RELEASES.find((r) => r.tag === "QA")?.version || "—";
+  const itemsThisCycle = RELEASES.slice(0, 3).reduce((s, r) => s + changeCount(r), 0);
+  const qaVersion = RELEASES.find((r) => r.tag === "QA")?.version;
+  const nextRelease = RELEASES.find((r) => r.tag === "QA" || r.tag === "Review")?.version;
 
   const items = [
     { label: "Releases totales", value: total, sub: "Nov 2025 → hoy", accent: "rgb(var(--fg))", isText: false },
-    { label: "En QA hoy", value: qa, sub: qa === 0 ? "ninguno" : `v${nextRelease}`, accent: "rgb(var(--yellow))", isText: false },
+    { label: "En QA hoy", value: qa, sub: qa === 0 ? "ninguno" : `v${qaVersion}`, accent: "rgb(var(--yellow))", isText: false },
     { label: "Cambios en el ciclo", value: itemsThisCycle, sub: "últimas 3 versiones", accent: "rgb(var(--primary))", isText: false },
-    { label: "Próximo release", value: `v${nextRelease}`, sub: "esperado en cooldown", accent: "rgb(var(--fg-2))", isText: true },
+    { label: "Próximo release", value: nextRelease ? `v${nextRelease}` : "—", sub: "en QA o revisión", accent: "rgb(var(--fg-2))", isText: true },
   ];
 
   return (
@@ -286,7 +314,7 @@ export default function ReleasesTab() {
           <div>
             <div style={{ fontSize: 13, fontWeight: 700 }}>Historial de releases</div>
             <div style={{ fontSize: 11, color: "rgb(var(--fg-3))", marginTop: 2 }}>
-              Versiones publicadas desde Nov 2025 · mobile + web
+              Versiones publicadas desde Nov 2025 · mobile + web · fuente: Release Notes en Notion
             </div>
           </div>
           <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>

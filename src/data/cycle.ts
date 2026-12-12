@@ -2,119 +2,19 @@
 // Cycle bets, weekly log and discovery now live in Supabase
 // (see src/lib/db.ts and supabase/schema.sql — seeded by scripts/setup-db.mjs).
 
+import releasesData from "./releases.json";
+
+// Releases come from the Notion "Release Notes" page.
+// Update them with: node scripts/sync-releases.mjs <notion-page-file>
 export interface Release {
   version: string;
   tag?: "QA" | "Review" | "Live" | "PROD";
   date: string;
   items: string[];
+  fixes?: string[];
 }
 
-export const RELEASES: Release[] = [
-  { version: "3.6.0", tag: "QA", date: "Jun 1, 2026", items: [
-    "Tipos de órdenes: Stop Loss y Take Profit",
-    "Nuevo Onboarding Blum",
-  ]},
-  { version: "3.4.3", tag: "Review", date: "May 26, 2026", items: [
-    "Proceso vinculación completa",
-    "Tag para identificar vinculación completa",
-    "Corrección valor de time_in_force para órdenes límite (letras para US Stocks, número para demás órdenes)",
-    "Permitir mover montos de CDTs finalizados a saldo disponible",
-    "Actualización librería de CustomerIO",
-    "Usar balance disponible para pago de usuarios en demo de trii Pro",
-  ]},
-  { version: "3.3.8", tag: "Live", date: "May 22, 2026", items: [
-    "Flujo rentar balance con soporte para múltiples fondos",
-    "Corrección textos \"Para participar en la oferta debes tener acciones cumplidas\"",
-    "Corrección validación precio límite para operaciones especiales",
-  ]},
-  { version: "3.3.5", tag: "PROD", date: "May 11, 2026", items: [
-    "Registro de eventos para Posthog",
-    "Nuevo texto para pago de dividendos \"Trianual\"",
-    "Demo trii Pro",
-    "Flujo rentar balance con soporte para múltiples fondos",
-    "Texto rentabilidad en pantalla de confirmar inversión en Fondo",
-    "Si estás bloqueado en Mibanco, permitir sacar CDTs de Tuya",
-    "Permitir decimales en el calendario de dividendos para CO",
-  ]},
-  { version: "3.2.1", tag: "PROD", date: "Abr 24, 2026", items: [
-    "Cash in tarjeta de crédito",
-    "Corrección texto de tiempo de espera para retiros en Nequi",
-    "Corrección validación de montos en Stop Loss",
-  ]},
-  { version: "3.1.4", date: "Abr 10, 2026", items: [
-    "Permite simular CDTs en Tuya sin tener el monto mínimo",
-    "Eliminación de opción \"Saldo en caja\" para retiros de CDT de Mibanco",
-    "Lista de movimientos de operaciones especiales de mercado",
-  ]},
-  { version: "3.1.2", date: "Mar 28, 2026", items: [
-    "Tags para listas de stocks locales (Tag comisión cero y top)",
-    "Ocultamiento condicional de información sensible (montos y descripciones) en la tabla de inversiones",
-    "Evento especial de mercado tipo recompra",
-  ]},
-  { version: "3.0.56", date: "Mar 14, 2026", items: [
-    "iOS SDK 26",
-    "Android min version SDK 24, Android 7 (Nougat)",
-    "Actualización de navegación en home. Vuelve movimientos a navegación principal",
-    "Tag Subasta en las listas de stocks locales",
-    "Corrección valores de acciones con delay para usuarios sin trii pro",
-    "Estados finalizado para CDTs",
-    "Actualización versiones de GitHub Actions",
-  ]},
-  { version: "3.0.54", date: "Feb 22, 2026", items: [
-    "Optimización pantalla de stock (soluciona efecto de carga que muestra valor -1)",
-    "Movimientos de dividendos",
-    "Opción de ocultar saldo se conserva al cerrar sesión",
-    "Elección de moneda local o US se conserva al navegar por la aplicación",
-    "Carrusel de banner para acciones locales y EE. UU",
-    "Sección CDT en descubre",
-    "Market hold para cambios en US Stocks Chile",
-  ]},
-  { version: "3.0.51", date: "Feb 8, 2026", items: [
-    "SDK Meta",
-    "Conservar estado al ocultar saldo",
-    "Lista de acciones sube en prioridad en vista de invertir",
-    "Vuelve favoritos a la pantalla de inicio",
-    "Lista de movimientos individual para US Stocks",
-    "Filtros para ordenar acciones locales",
-    "Corrección de estilos en los banners",
-    "Corrección logos estirados al inicializar la app y actualizar slides de bienvenida",
-  ]},
-  { version: "3.0.46", date: "Ene 25, 2026", items: [
-    "CDTs Tuya",
-    "Integración PostHog",
-    "Cartola de movimientos en Chile",
-    "Onboarding US Stocks",
-    "Correcciones validaciones de órdenes en US Stocks",
-    "Corrección problemas carga portafolio usuarios Perú",
-    "Corrección validaciones para términos y condiciones",
-  ]},
-  { version: "3.0.36", date: "Ene 11, 2026", items: [
-    "Horarios de mercado para Fix 5.0",
-    "Actualización términos y condiciones Perú",
-    "Mejoras animación pantalla login",
-    "Mejoras en diseño de trii 3.0",
-  ]},
-  { version: "3.0.31", date: "Dic 28, 2025", items: [
-    "Home completamente nuevo",
-    "Pantalla de inversiones rediseñada",
-    "Nuevo diseño en toda la app",
-  ]},
-  { version: "2.72.51", date: "Dic 14, 2025", items: [
-    "Icono de navidad",
-    "Actualización de direcciones de Perú para fondos Blum",
-    "Se corrige validación de precios límites",
-  ]},
-  { version: "2.72.38", date: "Nov 30, 2025", items: [
-    "Se elimina en los fondos en la tabla de rentabilidad los elementos duplicados",
-    "Se corrige el error del cálculo de min y max para la cantidad de acciones en órdenes a mercado, que estaba tomando en cuenta el marketHoldPercentage 2 veces",
-  ]},
-  { version: "2.72.37", date: "Nov 16, 2025", items: [
-    "Se arregla la pantalla de videos",
-    "Se pone en más información del saldo el valor del marketHold que antes estaba quemado",
-    "Se corrige el error que no dejaba poner ninguna orden en cualquier tipo de subasta, ahora solo se puede orden límite en subasta",
-    "Se corrige el currency que se usa para el input y las validaciones",
-  ]},
-];
+export const RELEASES: Release[] = releasesData as Release[];
 
 // ── Cooldown ───────────────────────────────────────────────
 export type CooldownKindId = "carryover" | "debt" | "bug";
