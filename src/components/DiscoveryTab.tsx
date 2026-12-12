@@ -456,7 +456,7 @@ export default function DiscoveryTab() {
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: narrow ? "1fr" : "repeat(auto-fill, minmax(330px, 1fr))",
+            gridTemplateColumns: narrow ? "minmax(0, 1fr)" : "repeat(auto-fill, minmax(min(330px, 100%), 1fr))",
             gap: 12,
             alignItems: "start",
           }}
@@ -723,6 +723,7 @@ function POCard({
         display: "flex",
         flexDirection: "column",
         gap: 12,
+        minWidth: 0,
       }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -780,6 +781,8 @@ function POCard({
             onClick={() => setBacklogOpen(true)}
             style={{
               minHeight: 40,
+              width: "100%",
+              minWidth: 0,
               display: "flex",
               alignItems: "center",
               gap: 8,
