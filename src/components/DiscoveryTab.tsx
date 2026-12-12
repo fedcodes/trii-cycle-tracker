@@ -797,7 +797,7 @@ function POCard({
               cursor: "pointer",
             }}
           >
-            <span style={{ fontWeight: 600 }}>Backlog · {backlog.length}</span>
+            <span style={{ fontWeight: 600, whiteSpace: "nowrap", flexShrink: 0 }}>Backlog · {backlog.length}</span>
             <span
               style={{
                 color: "rgb(var(--fg-4))",
