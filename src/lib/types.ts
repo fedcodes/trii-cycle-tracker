@@ -64,6 +64,8 @@ export interface BetRow {
   last_update: string;
   dropped: boolean;
   position: number;
+  // Línea de producto (migración equipo-y-lineas). Opcional: sin la columna no viene.
+  product_line_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -113,6 +115,7 @@ export interface DiscoveryTaskRow {
   // Fecha estimada en que pasa de research a design (migración handoff_date).
   // Opcional: si la columna aún no existe en la base, no viene en la fila.
   handoff_date?: string | null;
+  product_line_id?: string | null;
   position: number;
   created_at: string;
   updated_at: string;
@@ -122,4 +125,35 @@ export interface DiscoveryStage {
   id: DiscoveryStageId;
   label: string;
   desc: string;
+}
+
+// ── Equipo y líneas de producto (Admin) ────────────────────
+
+export type PersonRole = "po" | "design" | "tech";
+
+export const PERSON_ROLES: { id: PersonRole; label: string; plural: string }[] = [
+  { id: "po", label: "Product owner", plural: "Product owners" },
+  { id: "design", label: "Diseño", plural: "Diseño" },
+  { id: "tech", label: "Tech", plural: "Tech" },
+];
+
+export interface PersonRow {
+  id: string;
+  name: string;
+  initials: string;
+  role: PersonRole;
+  active: boolean;
+  position: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProductLineRow {
+  id: string;
+  name: string;
+  color: string; // hex, ej. "#6fb1ff"
+  active: boolean;
+  position: number;
+  created_at: string;
+  updated_at: string;
 }

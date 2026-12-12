@@ -23,6 +23,7 @@ import {
   type BacklogSize,
   type BacklogStatus,
 } from "@/lib/supabase";
+import { useTeam } from "@/lib/team-context";
 import { importBacklogIdeaToDiscovery } from "@/lib/backlog-discovery";
 
 const COUNTRIES = ["CO", "CL", "PE", "Backend", "CX"] as const;
@@ -86,6 +87,9 @@ function calcPrio(impact: BacklogSize, effort: BacklogSize): PrioCode | null {
 }
 
 export default function BacklogTab() {
+  const team = useTeam();
+  const useLines = !team.missing && team.lines.length > 0;
+  const [lineFilter, setLineFilter] = useState<string>("All");
   const [items, setItems] = useState<BacklogIdeaRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -205,6 +209,9 @@ export default function BacklogTab() {
       effort: "" as BacklogSize,
       status: "Pending" as BacklogStatus,
       position: minPos - 1,
+      ...(useLines && lineFilter !== "All" && lineFilter !== "none"
+        ? { product_line_id: lineFilter }
+        : {}),
     };
     const { data, error } = await getSupabase()
       .from("backlog_ideas")
@@ -232,17 +239,18 @@ export default function BacklogTab() {
       if (hideDone && (it.status === "Completed" || it.status === "Not Doing")) return false;
       if (
         search &&
-        !`${it.idea} ${it.objective} ${it.vertical} ${it.responsable}`
+        !`${it.idea} ${it.objective} ${it.vertical} ${it.responsable} ${team.lineById(it.product_line_id)?.name ?? ""}`
           .toLowerCase()
           .includes(search.toLowerCase())
       )
         return false;
       if (statusFilter !== "All" && it.status !== statusFilter) return false;
+      if (useLines && lineFilter !== "All" && (it.product_line_id ?? "none") !== lineFilter) return false;
       if (prioFilter !== "All" && calcPrio(it.impact, it.effort) !== prioFilter) return false;
       if (countryFilter !== "All" && !(it.countries || []).includes(countryFilter)) return false;
       return true;
     });
-  }, [items, search, statusFilter, prioFilter, countryFilter, hideDone]);
+  }, [items, search, statusFilter, prioFilter, countryFilter, hideDone, lineFilter, useLines, team]);
 
   return (
     <div style={{ background: "rgb(var(--bg))", color: "rgb(var(--fg))" }}>
@@ -283,7 +291,15 @@ export default function BacklogTab() {
         shown={filtered.length}
       />
 
-      <div style={{ padding: "10px 28px 0" }}>
+      <div
+        style={{
+          padding: "10px 28px 0",
+          display: "flex",
+          alignItems: "center",
+          gap: 10,
+          flexWrap: "wrap",
+        }}
+      >
         <button
           onClick={addNew}
           style={{
@@ -318,6 +334,31 @@ export default function BacklogTab() {
             se inserta arriba
           </span>
         </button>
+        {useLines && (
+          <select
+            value={lineFilter}
+            onChange={(e) => setLineFilter(e.target.value)}
+            aria-label="Filtrar por línea de producto"
+            style={{
+              padding: "6px 10px",
+              background: "rgb(var(--surface-1))",
+              color: "rgb(var(--fg-2))",
+              border: "1px solid rgb(var(--surface-2))",
+              borderRadius: 5,
+              fontFamily: "inherit",
+              fontSize: 11.5,
+              cursor: "pointer",
+            }}
+          >
+            <option value="All">Todas las líneas</option>
+            {team.lines.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.name}
+              </option>
+            ))}
+            <option value="none">Sin línea</option>
+          </select>
+        )}
       </div>
 
       <div
@@ -342,9 +383,13 @@ export default function BacklogTab() {
             <thead>
               <tr>
                 <HeaderCell width={50}>#</HeaderCell>
-                <HeaderCell width={140}>Vertical</HeaderCell>
+                {useLines ? (
+                  <HeaderCell width={150}>Línea</HeaderCell>
+                ) : (
+                  <HeaderCell width={140}>Vertical</HeaderCell>
+                )}
                 <HeaderCell>Idea</HeaderCell>
-                <HeaderCell width={140}>Objetivo</HeaderCell>
+                {!useLines && <HeaderCell width={140}>Objetivo</HeaderCell>}
                 <HeaderCell width={140}>Responsable</HeaderCell>
                 <HeaderCell width={170}>País / Equipo</HeaderCell>
                 <HeaderCell width={70} align="center">Impact</HeaderCell>
@@ -366,7 +411,7 @@ export default function BacklogTab() {
               {loading ? (
                 <tr>
                   <td
-                    colSpan={12}
+                    colSpan={useLines ? 11 : 12}
                     style={{
                       padding: "40px 20px",
                       textAlign: "center",
@@ -380,7 +425,7 @@ export default function BacklogTab() {
               ) : error ? (
                 <tr>
                   <td
-                    colSpan={12}
+                    colSpan={useLines ? 11 : 12}
                     style={{
                       padding: "40px 20px",
                       textAlign: "center",
@@ -394,7 +439,7 @@ export default function BacklogTab() {
               ) : filtered.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={12}
+                    colSpan={useLines ? 11 : 12}
                     style={{
                       padding: "40px 20px",
                       textAlign: "center",
@@ -787,6 +832,8 @@ function BacklogRow({
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: item.id,
   });
+  const team = useTeam();
+  const useLines = !team.missing && team.lines.length > 0;
   const prio = calcPrio(item.impact, item.effort);
   const dimmed = item.status === "Not Doing" || item.status === "Completed";
   // Solo ideas que aún no pasaron a build pueden moverse a discovery.
@@ -854,16 +901,25 @@ function BacklogRow({
         </div>
       </td>
 
-      <td style={{ ...cellStyle, width: 140 }}>
-        <InlineText
-          value={item.vertical}
-          onChange={(v) => onUpdate(item.id, { vertical: v })}
-          placeholder="Vertical…"
-          fontSize={11}
-          weight={500}
-          color="rgb(var(--fg-2))"
-        />
-      </td>
+      {useLines ? (
+        <td style={{ ...cellStyle, width: 150 }}>
+          <LineSelect
+            value={item.product_line_id ?? null}
+            onChange={(id) => onUpdate(item.id, { product_line_id: id })}
+          />
+        </td>
+      ) : (
+        <td style={{ ...cellStyle, width: 140 }}>
+          <InlineText
+            value={item.vertical}
+            onChange={(v) => onUpdate(item.id, { vertical: v })}
+            placeholder="Vertical…"
+            fontSize={11}
+            weight={500}
+            color="rgb(var(--fg-2))"
+          />
+        </td>
+      )}
 
       <td style={{ ...cellStyle, minWidth: 180 }}>
         <InlineText
@@ -876,17 +932,19 @@ function BacklogRow({
         />
       </td>
 
-      <td style={{ ...cellStyle, width: 140 }}>
-        <InlineText
-          value={item.objective}
-          onChange={(v) => onUpdate(item.id, { objective: v })}
-          placeholder="Objetivo de negocio…"
-          fontSize={11}
-          weight={400}
-          color="rgb(var(--fg-2))"
-          multiline
-        />
-      </td>
+      {!useLines && (
+        <td style={{ ...cellStyle, width: 140 }}>
+          <InlineText
+            value={item.objective}
+            onChange={(v) => onUpdate(item.id, { objective: v })}
+            placeholder="Objetivo de negocio…"
+            fontSize={11}
+            weight={400}
+            color="rgb(var(--fg-2))"
+            multiline
+          />
+        </td>
+      )}
 
       <td style={{ ...cellStyle, width: 140 }}>
         <InlineText
@@ -1781,6 +1839,57 @@ function PrioMatrixInfo() {
           </div>
         </div>
       )}
+    </span>
+  );
+}
+
+// Línea de producto de una idea: punto de color + select nativo sin borde.
+function LineSelect({
+  value,
+  onChange,
+}: {
+  value: string | null;
+  onChange: (id: string | null) => void;
+}) {
+  const { lines, lineById } = useTeam();
+  const line = lineById(value);
+  const options = lines.filter((l) => l.active || l.id === value);
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, width: "100%" }}>
+      <span
+        style={{
+          width: 8,
+          height: 8,
+          borderRadius: 2,
+          flexShrink: 0,
+          background: line?.color ?? "transparent",
+          border: line ? "none" : "1px dashed rgb(var(--fg-4))",
+        }}
+      />
+      <select
+        value={value ?? ""}
+        onChange={(e) => onChange(e.target.value || null)}
+        aria-label="Línea de producto"
+        style={{
+          flex: 1,
+          minWidth: 0,
+          background: "transparent",
+          border: "none",
+          color: line ? "rgb(var(--fg-2))" : "rgb(var(--fg-4))",
+          fontFamily: "inherit",
+          fontSize: 11,
+          fontWeight: 500,
+          cursor: "pointer",
+          padding: "2px 0",
+        }}
+      >
+        <option value="">Sin línea</option>
+        {options.map((l) => (
+          <option key={l.id} value={l.id}>
+            {l.name}
+          </option>
+        ))}
+      </select>
     </span>
   );
 }

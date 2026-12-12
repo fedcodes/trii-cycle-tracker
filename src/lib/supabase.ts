@@ -37,6 +37,7 @@ export interface BacklogIdeaRow {
   impact: BacklogSize;
   effort: BacklogSize;
   status: BacklogStatus;
+  product_line_id?: string | null;
   position: number;
   created_at: string;
   updated_at: string;

@@ -8,7 +8,7 @@ import {
   Field,
   GhostButton,
   Modal,
-  ObjChip,
+  BetLineChip,
   PrimaryButton,
   StatusDot,
   TeamStack,
@@ -372,7 +372,7 @@ function BetGroup({
                 >
                   {b.name}
                 </span>
-                <ObjChip num={b.objective_num} />
+                <BetLineChip bet={b} />
               </span>
               <span style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <span style={{ fontSize: 10.5, color: "rgb(var(--fg-3))", whiteSpace: "nowrap" }}>

@@ -324,3 +324,8 @@ begin
     execute format('create policy "public access" on %I for all using (true) with check (true)', t);
   end loop;
 end $$;
+
+-- ── Equipo y líneas de producto (dic 2026) ──
+-- Ver supabase/migrations/2026-12-12-equipo-y-lineas.sql (tablas people y
+-- product_lines, columna product_line_id en bets, discovery_tasks y
+-- backlog_ideas). Correr ese archivo después de este.

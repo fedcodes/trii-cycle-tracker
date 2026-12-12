@@ -11,6 +11,7 @@ import AdminTab from "@/components/AdminTab";
 import { ErrorBanner, LoadingState } from "@/components/ui";
 import { fetchActiveCycle } from "@/lib/db";
 import { ObjectivesProvider } from "@/lib/objectives-context";
+import { TeamProvider } from "@/lib/team-context";
 import type { CycleRow } from "@/lib/types";
 
 export default function Home() {
@@ -46,6 +47,7 @@ export default function Home() {
 
   return (
     <ObjectivesProvider>
+    <TeamProvider>
     <Shell active={active} onNav={setActive} cycle={cycle} onCycleSaved={loadCycle}>
       {error && <ErrorBanner message={`No se pudo cargar el ciclo: ${error}`} />}
       {needsCycle && loading && <LoadingState label="Cargando ciclo…" />}
@@ -68,6 +70,7 @@ export default function Home() {
       {active === "Backlog" && <BacklogTab />}
       {active === "Admin" && <AdminTab />}
     </Shell>
+    </TeamProvider>
     </ObjectivesProvider>
   );
 }

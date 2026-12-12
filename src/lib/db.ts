@@ -9,6 +9,8 @@ import type {
   DiscoveryObjectiveRow,
   DiscoveryTaskRow,
   ObjectiveRow,
+  PersonRow,
+  ProductLineRow,
 } from "./types";
 
 // ── Objectives (catálogo global) ───────────────────────────
@@ -266,4 +268,116 @@ export async function updateBacklogIdea(
 ): Promise<string | null> {
   const { error } = await getSupabase().from("backlog_ideas").update(patch).eq("id", id);
   return error?.message ?? null;
+}
+
+// ── Equipo y líneas de producto ────────────────────────────
+// Si la migración aún no corrió, las tablas no existen: missing = true.
+
+export interface TeamData {
+  people: PersonRow[];
+  lines: ProductLineRow[];
+  missing: boolean;
+}
+
+const isMissingTable = (msg: string) =>
+  /does not exist|schema cache|Could not find the table/i.test(msg);
+
+export async function fetchTeam(): Promise<TeamData> {
+  const sb = getSupabase();
+  const [people, lines] = await Promise.all([
+    sb.from("people").select("*").order("position", { ascending: true }),
+    sb.from("product_lines").select("*").order("position", { ascending: true }),
+  ]);
+  const err = people.error?.message ?? lines.error?.message;
+  if (err) {
+    if (isMissingTable(err)) return { people: [], lines: [], missing: true };
+    throw new Error(err);
+  }
+  return {
+    people: (people.data ?? []) as PersonRow[],
+    lines: (lines.data ?? []) as ProductLineRow[],
+    missing: false,
+  };
+}
+
+type NewRow<T> = Omit<T, "id" | "created_at" | "updated_at">;
+
+export async function insertPerson(
+  row: NewRow<PersonRow>
+): Promise<{ data: PersonRow | null; error: string | null }> {
+  const { data, error } = await getSupabase().from("people").insert(row).select().single();
+  return { data: (data as PersonRow) ?? null, error: error?.message ?? null };
+}
+
+export async function updatePerson(id: string, patch: Partial<PersonRow>): Promise<string | null> {
+  const { error } = await getSupabase().from("people").update(patch).eq("id", id);
+  return error?.message ?? null;
+}
+
+export async function deletePerson(id: string): Promise<string | null> {
+  const { error } = await getSupabase().from("people").delete().eq("id", id);
+  return error?.message ?? null;
+}
+
+export async function insertProductLine(
+  row: NewRow<ProductLineRow>
+): Promise<{ data: ProductLineRow | null; error: string | null }> {
+  const { data, error } = await getSupabase().from("product_lines").insert(row).select().single();
+  return { data: (data as ProductLineRow) ?? null, error: error?.message ?? null };
+}
+
+export async function updateProductLine(
+  id: string,
+  patch: Partial<ProductLineRow>
+): Promise<string | null> {
+  const { error } = await getSupabase().from("product_lines").update(patch).eq("id", id);
+  return error?.message ?? null;
+}
+
+export async function deleteProductLine(id: string): Promise<string | null> {
+  const { error } = await getSupabase().from("product_lines").delete().eq("id", id);
+  return error?.message ?? null;
+}
+
+// Cuántos proyectos usa cada línea (para Admin), en las tres tablas.
+export interface LineUsage {
+  discovery: Record<string, number>;
+  bets: Record<string, number>;
+  backlog: Record<string, number>;
+  noLine: { discovery: number; bets: number; backlog: number };
+}
+
+export async function fetchLineUsage(activeCycleId: string | null): Promise<LineUsage> {
+  const sb = getSupabase();
+  const betsQ = sb.from("bets").select("product_line_id");
+  const [disc, bets, backlog] = await Promise.all([
+    sb.from("discovery_tasks").select("product_line_id,stage"),
+    activeCycleId ? betsQ.eq("cycle_id", activeCycleId) : betsQ,
+    sb.from("backlog_ideas").select("product_line_id,status"),
+  ]);
+  const err = disc.error?.message ?? bets.error?.message ?? backlog.error?.message;
+  if (err) throw new Error(err);
+  const count = (rows: { product_line_id: string | null }[]) => {
+    const out: Record<string, number> = {};
+    let none = 0;
+    for (const r of rows) {
+      if (r.product_line_id) out[r.product_line_id] = (out[r.product_line_id] ?? 0) + 1;
+      else none++;
+    }
+    return { out, none };
+  };
+  // Solo lo abierto: Discovery sin Ready y Backlog sin Completed / Not Doing.
+  const d = count(((disc.data ?? []) as { product_line_id: string | null; stage: string }[]).filter((r) => r.stage !== "ready"));
+  const b = count((bets.data ?? []) as { product_line_id: string | null }[]);
+  const k = count(
+    ((backlog.data ?? []) as { product_line_id: string | null; status: string }[]).filter(
+      (r) => r.status !== "Completed" && r.status !== "Not Doing"
+    )
+  );
+  return {
+    discovery: d.out,
+    bets: b.out,
+    backlog: k.out,
+    noLine: { discovery: d.none, bets: b.none, backlog: k.none },
+  };
 }

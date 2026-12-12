@@ -83,6 +83,8 @@ export async function importBacklogIdeaToDiscovery(idea: BacklogIdeaRow): Promis
       figma: null,
       notes: meta.length ? `Del backlog · ${meta.join(" · ")}` : "Del backlog",
       position,
+      // La línea de producto pasa con la idea (si la migración ya corrió).
+      ...(idea.product_line_id ? { product_line_id: idea.product_line_id } : {}),
     })
     .select()
     .single();

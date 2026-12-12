@@ -16,6 +16,7 @@ import {
   updateDiscoveryTask,
 } from "@/lib/db";
 import type { BacklogIdeaRow, BacklogStatus } from "@/lib/supabase";
+import { LineChip, useTeam } from "@/lib/team-context";
 import {
   STAGE_TO_BACKLOG_STATUS,
   importBacklogIdeaToDiscovery,
@@ -127,7 +128,15 @@ export default function DiscoveryTab() {
   const [showBulk, setShowBulk] = useState(false);
   const [filter, setFilter] = useState<StageFilter>("todo");
   const [showReady, setShowReady] = useState(false);
+  const [lineFilter, setLineFilter] = useState<string>("all");
   const narrow = useNarrow();
+  const team = useTeam();
+  const useLines = !team.missing && team.lines.length > 0;
+  const inLine = useCallback(
+    (t: DiscoveryTaskRow) =>
+      !useLines || lineFilter === "all" || (t.product_line_id ?? "none") === lineFilter,
+    [useLines, lineFilter]
+  );
 
   // ?bulk=1 abre el panel de actualización en bloque (lo usa Claude).
   useEffect(() => {
@@ -274,9 +283,20 @@ export default function DiscoveryTab() {
     [tasks, savePatch, nextPosition, load]
   );
 
+  // El equipo de Admin manda: sus nombres completos van primero.
   const canon = useMemo(
-    () => buildPersonCanon(tasks.flatMap((t) => [t.owner, t.designer])),
-    [tasks]
+    () =>
+      buildPersonCanon([
+        ...team.people.filter((p) => p.active).map((p) => p.name),
+        ...tasks.flatMap((t) => [t.owner, t.designer]),
+      ]),
+    [tasks, team.people]
+  );
+  // PO que ya no está activo en el equipo (solo si la tabla people existe).
+  const isFormer = useCallback(
+    (name: string | null) =>
+      !!name && !team.missing && team.people.length > 0 && !team.teamMember(name),
+    [team]
   );
 
   const knownPeople = useMemo(() => {
@@ -290,13 +310,16 @@ export default function DiscoveryTab() {
     return [...s].sort();
   }, [tasks, canon]);
 
-  const open = useMemo(() => tasks.filter((t) => t.stage !== "ready"), [tasks]);
+  const open = useMemo(
+    () => tasks.filter((t) => t.stage !== "ready" && inLine(t)),
+    [tasks, inLine]
+  );
   const ready = useMemo(
     () =>
       tasks
-        .filter((t) => t.stage === "ready")
+        .filter((t) => t.stage === "ready" && inLine(t))
         .sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? "")),
-    [tasks]
+    [tasks, inLine]
   );
 
   const counts = useMemo(
@@ -417,6 +440,29 @@ export default function DiscoveryTab() {
               {label} · {n}
             </Chip>
           ))}
+          {useLines && (
+            <Select
+              value={lineFilter}
+              onChange={(e) => setLineFilter(e.target.value)}
+              aria-label="Filtrar por línea de producto"
+              style={{
+                width: "auto",
+                minWidth: 150,
+                padding: "6px 28px 6px 10px",
+                fontSize: 12,
+                borderRadius: 999,
+                marginLeft: narrow ? 0 : "auto",
+              }}
+            >
+              <option value="all">Todas las líneas</option>
+              {team.lines.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.name}
+                </option>
+              ))}
+              <option value="none">Sin línea</option>
+            </Select>
+          )}
         </div>
 
         {/* Carga de diseño */}
@@ -465,6 +511,7 @@ export default function DiscoveryTab() {
             <POCard
               key={g.po}
               po={g.po === NO_PO ? null : g.po}
+              former={isFormer(g.po === NO_PO ? null : g.po)}
               list={g.list}
               showStage={showStage}
               canon={canon}
@@ -689,6 +736,7 @@ function PersonDot({ name, size = 26, muted }: { name: string; size?: number; mu
 
 function POCard({
   po,
+  former,
   list,
   showStage,
   canon,
@@ -697,6 +745,7 @@ function POCard({
   onOpen,
 }: {
   po: string | null;
+  former?: boolean;
   list: DiscoveryTaskRow[];
   showStage: (s: DiscoveryStageId) => boolean;
   canon: (n: string | null | undefined) => string | null;
@@ -750,7 +799,13 @@ function POCard({
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontSize: 13.5, fontWeight: 700 }}>{po ?? "Sin PO"}</div>
           <div style={{ fontSize: 11, color: "rgb(var(--fg-3))" }}>
-            {po ? "Product owner" : "Proyectos que necesitan un PO"}
+            {!po ? (
+              "Proyectos que necesitan un PO"
+            ) : former ? (
+              <span style={{ color: "rgb(var(--red))" }}>Ya no está en el equipo · reasignar</span>
+            ) : (
+              "Product owner"
+            )}
           </div>
         </div>
         <span
@@ -857,6 +912,7 @@ function ItemRow({
   onOpen: (t: DiscoveryTaskRow) => void;
 }) {
   const designer = canon(task.designer);
+  const line = useTeam().lineById(task.product_line_id);
   const prio = PRIORITY_TONES[task.priority];
   const handoff = shortDate(task.handoff_date);
 
@@ -935,6 +991,11 @@ function ItemRow({
         }}
       >
         {who}
+        {line && (
+          <span style={{ marginLeft: task.figma ? 0 : "auto" }}>
+            <LineChip line={line} size="xs" />
+          </span>
+        )}
         {task.figma && (
           <span style={{ marginLeft: "auto", display: "inline-flex" }}>
             <FigmaIcon size={11} />
@@ -979,6 +1040,10 @@ function TaskFormModal({
   const [figma, setFigma] = useState(task?.figma ?? "");
   const [notes, setNotes] = useState(task?.notes ?? "");
   const [saving, setSaving] = useState(false);
+  const team = useTeam();
+  const useLines = !team.missing && team.lines.length > 0;
+  const usePeople = !team.missing && team.people.length > 0;
+  const [lineId, setLineId] = useState(task?.product_line_id ?? "");
 
   const valid = name.trim().length > 0;
   const needsPo = (stage === "research" || stage === "design") && !owner.trim();
@@ -997,6 +1062,7 @@ function TaskFormModal({
       figma: figma.trim() || null,
       notes: notes.trim(),
     };
+    if (useLines) draft.product_line_id = lineId || null;
     if (hasHandoff) draft.handoff_date = handoff || null;
     if (task) {
       onPatch(task.id, draft);
@@ -1051,22 +1117,56 @@ function TaskFormModal({
             </Select>
           </Field>
         </div>
+        {useLines && (
+          <Field label="Línea de producto">
+            <Select value={lineId} onChange={(e) => setLineId(e.target.value)}>
+              <option value="">Sin línea</option>
+              {team.lines
+                .filter((l) => l.active || l.id === task?.product_line_id)
+                .map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+            </Select>
+          </Field>
+        )}
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
           <Field label="PO responsable">
-            <TextInput
-              value={owner}
-              onChange={(e) => setOwner(e.target.value)}
-              placeholder="Juanita"
-              list="known-people"
-            />
+            {usePeople ? (
+              <PersonSelect
+                value={owner}
+                onChange={setOwner}
+                options={team.peopleByRole("po").map((p) => p.name)}
+                empty="Sin PO"
+                canon={(n) => team.teamMember(n)?.name ?? null}
+              />
+            ) : (
+              <TextInput
+                value={owner}
+                onChange={(e) => setOwner(e.target.value)}
+                placeholder="Juanita"
+                list="known-people"
+              />
+            )}
           </Field>
           <Field label="Diseñador (opcional)">
-            <TextInput
-              value={designer}
-              onChange={(e) => setDesigner(e.target.value)}
-              placeholder="Jael"
-              list="known-people"
-            />
+            {usePeople ? (
+              <PersonSelect
+                value={designer}
+                onChange={setDesigner}
+                options={team.peopleByRole("design").map((p) => p.name)}
+                empty="Sin diseñador"
+                canon={(n) => team.teamMember(n)?.name ?? null}
+              />
+            ) : (
+              <TextInput
+                value={designer}
+                onChange={(e) => setDesigner(e.target.value)}
+                placeholder="Jael"
+                list="known-people"
+              />
+            )}
           </Field>
         </div>
         {needsPo && (
@@ -1128,6 +1228,36 @@ function TaskFormModal({
   );
 }
 
+// Select de personas del equipo. Si el valor actual no está en el equipo
+// (p. ej. alguien que ya se fue), se muestra marcado para reasignarlo.
+function PersonSelect({
+  value,
+  onChange,
+  options,
+  empty,
+  canon,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  options: string[];
+  empty: string;
+  canon: (n: string) => string | null;
+}) {
+  const current = value.trim() ? canon(value) ?? value.trim() : "";
+  const outside = current && !options.includes(current);
+  return (
+    <Select value={current} onChange={(e) => onChange(e.target.value)}>
+      <option value="">{empty}</option>
+      {outside && <option value={current}>{current} (ya no está en el equipo)</option>}
+      {options.map((n) => (
+        <option key={n} value={n}>
+          {n}
+        </option>
+      ))}
+    </Select>
+  );
+}
+
 // ── Actualización en bloque ────────────────────────────────
 // Panel para que Claude (o cualquiera) actualice varios proyectos de una vez:
 // se pega una lista de operaciones en JSON, se revisa la vista previa y se
@@ -1142,6 +1272,7 @@ const EDITABLE = [
   "figma",
   "notes",
   "handoff_date",
+  "line", // nombre de la línea de producto; se guarda como product_line_id
 ] as const;
 type EditableField = (typeof EDITABLE)[number];
 
@@ -1156,16 +1287,36 @@ const STAGE_IDS = DISCOVERY_STAGES.map((s) => s.id);
 const sameName = (a: string | null | undefined, b: string | null | undefined) =>
   !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
 
+export type BulkLine = { id: string; name: string };
+
 function checkFields(
   obj: Record<string, unknown>,
   hasHandoff: boolean,
   where: string,
-  errors: string[]
+  errors: string[],
+  lines: BulkLine[] = []
 ): Partial<DiscoveryTaskRow> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(obj)) {
     if (!(EDITABLE as readonly string[]).includes(k)) {
       errors.push(`${where}: el campo "${k}" no se puede editar`);
+      continue;
+    }
+    if (k === "line") {
+      if (!lines.length) {
+        errors.push(`${where}: aún no hay líneas de producto (correr la migración de Admin)`);
+        continue;
+      }
+      if (v === null || v === "") {
+        out.product_line_id = null;
+        continue;
+      }
+      const hit = lines.find((l) => sameName(l.name, String(v)));
+      if (!hit) {
+        errors.push(`${where}: la línea "${String(v)}" no existe (${lines.map((l) => l.name).join(", ")})`);
+        continue;
+      }
+      out.product_line_id = hit.id;
       continue;
     }
     const f = k as EditableField;
@@ -1201,7 +1352,13 @@ function checkFields(
 
 const show = (v: unknown) => (v === null || v === undefined || v === "" ? "—" : String(v));
 
-export function planBulk(input: string, tasks: DiscoveryTaskRow[], hasHandoff: boolean): BulkPlan {
+export function planBulk(
+  input: string,
+  tasks: DiscoveryTaskRow[],
+  hasHandoff: boolean,
+  lines: BulkLine[] = []
+): BulkPlan {
+  const lineName = (id: unknown) => lines.find((l) => l.id === id)?.name ?? id;
   const plan: BulkPlan = { patches: new Map(), adds: [], lines: [], errors: [] };
   let ops: unknown;
   try {
@@ -1214,7 +1371,7 @@ export function planBulk(input: string, tasks: DiscoveryTaskRow[], hasHandoff: b
 
   // Copia de trabajo: cada operación ve el resultado de las anteriores.
   const work = new Map(tasks.map((t) => [t.id, { ...t }]));
-  const patch = (id: string, field: EditableField, value: unknown) => {
+  const patch = (id: string, field: EditableField | "product_line_id", value: unknown) => {
     const t = work.get(id)!;
     const before = (t as unknown as Record<string, unknown>)[field];
     if (before === value) return;
@@ -1222,7 +1379,11 @@ export function planBulk(input: string, tasks: DiscoveryTaskRow[], hasHandoff: b
     const p = plan.patches.get(id) ?? {};
     (p as Record<string, unknown>)[field] = value;
     plan.patches.set(id, p);
-    plan.lines.push(`${t.name} · ${field}: ${show(before)} → ${show(value)}`);
+    plan.lines.push(
+      field === "product_line_id"
+        ? `${t.name} · línea: ${show(lineName(before))} → ${show(lineName(value))}`
+        : `${t.name} · ${field}: ${show(before)} → ${show(value)}`
+    );
   };
   const find = (op: Record<string, unknown>, where: string) => {
     if (typeof op.id === "string") {
@@ -1254,7 +1415,13 @@ export function planBulk(input: string, tasks: DiscoveryTaskRow[], hasHandoff: b
           if (id) plan.errors.push(`${where}: falta "set" con los campos a cambiar`);
           return;
         }
-        const fields = checkFields(op.set as Record<string, unknown>, hasHandoff, where, plan.errors);
+        const fields = checkFields(
+          op.set as Record<string, unknown>,
+          hasHandoff,
+          where,
+          plan.errors,
+          lines
+        );
         Object.entries(fields).forEach(([f, v]) => patch(id, f as EditableField, v));
         return;
       }
@@ -1298,7 +1465,8 @@ export function planBulk(input: string, tasks: DiscoveryTaskRow[], hasHandoff: b
           Object.fromEntries(Object.entries(op).filter(([k]) => k !== "op")),
           hasHandoff,
           where,
-          plan.errors
+          plan.errors,
+          lines
         );
         if (!fields.name) {
           if (!("name" in op)) plan.errors.push(`${where}: add necesita "name"`);
@@ -1320,6 +1488,7 @@ export function planBulk(input: string, tasks: DiscoveryTaskRow[], hasHandoff: b
           notes: fields.notes ?? "",
         };
         if (hasHandoff) draft.handoff_date = fields.handoff_date ?? null;
+        if (fields.product_line_id) draft.product_line_id = fields.product_line_id;
         plan.adds.push(draft);
         plan.lines.push(
           `Nuevo: ${draft.name} · ${draft.stage} · PO ${show(draft.owner)} · diseño ${show(draft.designer)}`
@@ -1333,7 +1502,7 @@ export function planBulk(input: string, tasks: DiscoveryTaskRow[], hasHandoff: b
   return plan;
 }
 
-function exportJson(tasks: DiscoveryTaskRow[]) {
+function exportJson(tasks: DiscoveryTaskRow[], lineNames: Record<string, string> = {}) {
   return JSON.stringify(
     [...tasks]
       .sort((a, b) => a.stage.localeCompare(b.stage) || a.name.localeCompare(b.name))
@@ -1345,6 +1514,7 @@ function exportJson(tasks: DiscoveryTaskRow[]) {
         designer: t.designer,
         priority: t.priority,
         handoff_date: t.handoff_date ?? null,
+        line: lineNames[t.product_line_id ?? ""] ?? null,
         figma: t.figma,
         notes: t.notes,
         updated_at: t.updated_at,
@@ -1366,6 +1536,8 @@ function BulkUpdateModal({
   onClose: () => void;
 }) {
   const [mode, setMode] = useState<"apply" | "export">("apply");
+  const team = useTeam();
+  const bulkLines = team.missing ? [] : team.lines;
   const [input, setInput] = useState("");
   const [plan, setPlan] = useState<BulkPlan | null>(null);
   const [busy, setBusy] = useState(false);
@@ -1373,7 +1545,7 @@ function BulkUpdateModal({
 
   const preview = () => {
     setResult(null);
-    setPlan(planBulk(input, tasks, hasHandoff));
+    setPlan(planBulk(input, tasks, hasHandoff, bulkLines));
   };
 
   const apply = async () => {
@@ -1413,7 +1585,7 @@ function BulkUpdateModal({
           <TextArea
             aria-label="Datos actuales en JSON"
             readOnly
-            value={exportJson(tasks)}
+            value={exportJson(tasks, Object.fromEntries(bulkLines.map((l) => [l.id, l.name])))}
             rows={18}
             style={{ fontFamily: "ui-monospace, monospace", fontSize: 11 }}
           />

@@ -3,9 +3,10 @@
 // Shared UI primitives used by the tab components.
 
 import { useEffect, useRef, useState } from "react";
-import type { BetStatus } from "@/lib/types";
+import type { BetRow, BetStatus } from "@/lib/types";
 import { statusToken } from "@/lib/cycle-utils";
 import { useObjectives } from "@/lib/objectives-context";
+import { LineChip, useTeam } from "@/lib/team-context";
 
 export const labelStyle: React.CSSProperties = {
   fontSize: 9.5,
@@ -91,6 +92,23 @@ export const ObjChip = ({ num }: { num: number }) => {
       {shortOf(num)}
     </span>
   );
+};
+
+// Color y chip de una bet: su línea de producto si tiene, si no el objetivo (historial).
+export function useBetLook() {
+  const { colorOf } = useObjectives();
+  const { lineById } = useTeam();
+  return {
+    lineOf: (bet: Pick<BetRow, "product_line_id">) => lineById(bet.product_line_id),
+    colorOfBet: (bet: Pick<BetRow, "product_line_id" | "objective_num">) =>
+      lineById(bet.product_line_id)?.color ?? colorOf(bet.objective_num),
+  };
+}
+
+export const BetLineChip = ({ bet }: { bet: Pick<BetRow, "product_line_id" | "objective_num"> }) => {
+  const { lineById } = useTeam();
+  const line = lineById(bet.product_line_id);
+  return line ? <LineChip line={line} /> : <ObjChip num={bet.objective_num} />;
 };
 
 export const LegendDot = ({ c, label }: { c: string; label: string }) => (
@@ -439,4 +457,17 @@ export function LoadingState({ label = "Cargando…" }: { label?: string }) {
       {label}
     </div>
   );
+}
+
+// true cuando la pantalla es angosta (móvil).
+export function useNarrow(max = 720) {
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia(`(max-width: ${max}px)`);
+    const on = () => setNarrow(mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, [max]);
+  return narrow;
 }

@@ -50,11 +50,29 @@ mismo nombre, usa `"id"` en vez de `"match"`):
 
 Campos editables: `name`, `stage` (backlog, research, design, ready), `owner`,
 `designer`, `priority` (high, med, low), `figma`, `notes`, `handoff_date`
-(AAAA-MM-DD, fecha estimada en que pasa a design). `note` agrega una línea
+(AAAA-MM-DD, fecha estimada en que pasa a design), `line` (nombre de una línea
+de producto de Admin, p. ej. `"US Stocks"`; `null` la quita). `note` agrega una línea
 fechada al inicio de las notas. Cambiar `stage` también sincroniza la idea del
 backlog vinculada, igual que en el formulario.
 
-`handoff_date` necesita la migración de `supabase/schema.sql`
-(`alter table discovery_tasks add column if not exists handoff_date date;`).
+`handoff_date` y `line` necesitan la migración
+`supabase/migrations/2026-12-12-equipo-y-lineas.sql`.
 Mientras no exista la columna, el formulario no muestra la fecha y el panel la
 rechaza.
+
+## Admin: equipo y líneas de producto
+
+Admin maneja dos tablas (migración `supabase/migrations/2026-12-12-equipo-y-lineas.sql`):
+
+- `people`: nombre completo, iniciales y rol (`po`, `design`, `tech`), con
+  `active` para quien ya no está. Los selects de PO y diseñador de Discovery y
+  las iniciales sugeridas en el formulario de bets salen de acá. Cualquier PO
+  puede tomar cualquier proyecto.
+- `product_lines`: nombre, color y orden. `product_line_id` en `bets`,
+  `discovery_tasks` y `backlog_ideas` reemplaza a los objetivos (bets) y a la
+  columna Vertical (Backlog). Las bets viejas sin línea siguen mostrando su
+  objetivo.
+
+Admin también lista los proyectos abiertos cuyo PO, diseñador o responsable no
+está activo en el equipo, para pasarlos a alguien. Si las tablas no existen, la
+app funciona como antes y Admin muestra cómo correr la migración.

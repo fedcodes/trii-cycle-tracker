@@ -13,6 +13,7 @@ import {
   weekToDays,
 } from "@/lib/cycle-utils";
 import { useObjectives } from "@/lib/objectives-context";
+import { useTeam } from "@/lib/team-context";
 import {
   deleteBet,
   deleteBetUpdate,
@@ -32,7 +33,8 @@ import {
   LegendDot,
   LoadingState,
   Modal,
-  ObjChip,
+  BetLineChip,
+  useBetLook,
   PrimaryButton,
   Select,
   StatusDot,
@@ -307,6 +309,7 @@ function Gantt({
   onNew: () => void;
 }) {
   const { colorOf, activeObjectives } = useObjectives();
+  const { lines } = useTeam();
   const leftW = 300;
   const TOTAL = totalDays(cycle);
   const currentDayIdx = daysElapsedOf(cycle);
@@ -317,6 +320,9 @@ function Gantt({
   // Leyenda: objetivos del catálogo presentes en las bets del ciclo.
   const betNums = new Set(bets.map((b) => b.objective_num));
   const legend = activeObjectives.filter((o) => betNums.has(o.num));
+  // Con líneas de producto, la leyenda muestra las líneas de las bets.
+  const betLines = new Set(bets.map((b) => b.product_line_id).filter(Boolean));
+  const lineLegend = lines.filter((l) => betLines.has(l.id));
 
   return (
     <div
@@ -347,9 +353,11 @@ function Gantt({
           </div>
         </div>
         <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-          {legend.map((o) => (
-            <LegendDot key={o.id} c={colorOf(o.num)} label={o.short_name} />
-          ))}
+          {lineLegend.length > 0
+            ? lineLegend.map((l) => <LegendDot key={l.id} c={l.color} label={l.name} />)
+            : legend.map((o) => (
+                <LegendDot key={o.id} c={colorOf(o.num)} label={o.short_name} />
+              ))}
           <PrimaryButton onClick={onNew} style={{ padding: "6px 12px" }}>
             <svg width="11" height="11" viewBox="0 0 12 12" fill="none">
               <path d="M6 2 V10 M2 6 H10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
@@ -484,8 +492,8 @@ function GanttRow({
   carriedFrom: string | null; // nombre corto del ciclo del que vino, si fue movida
   onSelect: (b: BetRow) => void;
 }) {
-  const { colorOf } = useObjectives();
-  const obj = colorOf(bet.objective_num);
+  const { colorOfBet } = useBetLook();
+  const obj = colorOfBet(bet);
   const TOTAL = totalDays(cycle);
   const wkS = weekToDays(bet.week_start);
   const wkE = weekToDays(bet.week_end);
@@ -566,7 +574,7 @@ function GanttRow({
             color: "rgb(var(--fg-3))",
           }}
         >
-          <ObjChip num={bet.objective_num} />
+          <BetLineChip bet={bet} />
           <span style={{ color: "rgb(var(--fg-4))" }}>·</span>
           <TeamStack team={bet.team} />
         </div>
@@ -951,8 +959,8 @@ function ProjectDetail({
   onAddUpdate: (note: string, week: number) => void;
   onDeleteUpdate: (id: string) => void;
 }) {
-  const { colorOf } = useObjectives();
-  const c = colorOf(bet.objective_num);
+  const { colorOfBet, lineOf } = useBetLook();
+  const c = colorOfBet(bet);
   const t = statusToken(bet.status, bet.dropped);
   const [progressPct, setProgressPct] = useState(Math.round((bet.progress || 0) * 100));
   const [note, setNote] = useState("");
@@ -1029,7 +1037,7 @@ function ProjectDetail({
               marginBottom: 10,
             }}
           >
-            <ObjChip num={bet.objective_num} />
+            <BetLineChip bet={bet} />
             <div style={{ display: "flex", gap: 6 }}>
               <button
                 onClick={onEdit}
@@ -1083,7 +1091,7 @@ function ProjectDetail({
             {bet.name}
           </div>
           <div style={{ fontSize: 11.5, color: "rgb(var(--fg-3))", marginTop: 4 }}>
-            {bet.objective}
+            {lineOf(bet)?.name ?? bet.objective}
           </div>
           {bet.carried_from_cycle_id && (
             <div style={{ marginTop: 8 }}>
@@ -1561,7 +1569,7 @@ function ArchivePanel() {
 }
 
 function ArchivedBetRow({ bet, cycle }: { bet: BetRow; cycle: CycleRow }) {
-  const { colorOf } = useObjectives();
+  const { colorOfBet } = useBetLook();
   const t = statusToken(bet.status, bet.dropped);
   return (
     <div
@@ -1572,7 +1580,7 @@ function ArchivedBetRow({ bet, cycle }: { bet: BetRow; cycle: CycleRow }) {
         alignItems: "center",
         padding: "8px 18px 8px 14px",
         borderTop: "1px solid rgb(var(--surface-2) / 0.6)",
-        borderLeft: `3px solid ${colorOf(bet.objective_num)}`,
+        borderLeft: `3px solid ${colorOfBet(bet)}`,
       }}
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}>
@@ -1590,7 +1598,7 @@ function ArchivedBetRow({ bet, cycle }: { bet: BetRow; cycle: CycleRow }) {
           {bet.name}
         </span>
         <span style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 10.5 }}>
-          <ObjChip num={bet.objective_num} />
+          <BetLineChip bet={bet} />
           <span style={{ color: "rgb(var(--fg-4))" }}>·</span>
           <TeamStack team={bet.team} />
         </span>
@@ -1634,7 +1642,7 @@ function ArchivedBetRow({ bet, cycle }: { bet: BetRow; cycle: CycleRow }) {
 type BetDraft = Pick<
   BetRow,
   "name" | "objective_num" | "objective" | "team" | "status" | "week_start" | "week_end" | "progress"
-> & { last_update?: string };
+> & { last_update?: string; product_line_id?: string | null };
 
 function BetFormModal({
   cycle,
@@ -1648,6 +1656,11 @@ function BetFormModal({
   onSave: (draft: BetDraft, existing: BetRow | null) => Promise<boolean>;
 }) {
   const { activeObjectives, shortOf, labelOf } = useObjectives();
+  const team = useTeam();
+  const useLines = !team.missing && team.lines.length > 0;
+  const [lineId, setLineId] = useState<string>(bet?.product_line_id ?? "");
+  const lineOptions = team.lines.filter((l) => l.active || l.id === bet?.product_line_id);
+  const techTeam = team.peopleByRole("tech");
   const defaultNum = activeObjectives[0]?.num ?? 1;
   const [name, setName] = useState(bet?.name ?? "");
   const [objNum, setObjNum] = useState(bet?.objective_num ?? defaultNum);
@@ -1679,6 +1692,7 @@ function BetFormModal({
         week_end: weekEnd,
         progress: bet?.progress ?? 0,
         last_update: lastUpdate.trim(),
+        ...(useLines ? { product_line_id: lineId || null } : {}),
       },
       bet
     );
@@ -1705,22 +1719,35 @@ function BetFormModal({
           />
         </Field>
         <div style={{ display: "flex", gap: 12 }}>
-          <Field label="Objetivo">
-            <Select
-              value={objNum}
-              onChange={(e) => {
-                const n = Number(e.target.value);
-                setObjNum(n);
-                setObjective(labelOf(n));
-              }}
-            >
-              {objNums.map((n) => (
-                <option key={n} value={n}>
-                  {shortOf(n)}
-                </option>
-              ))}
-            </Select>
-          </Field>
+          {useLines ? (
+            <Field label="Línea de producto">
+              <Select value={lineId} onChange={(e) => setLineId(e.target.value)}>
+                <option value="">Sin línea</option>
+                {lineOptions.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          ) : (
+            <Field label="Objetivo">
+              <Select
+                value={objNum}
+                onChange={(e) => {
+                  const n = Number(e.target.value);
+                  setObjNum(n);
+                  setObjective(labelOf(n));
+                }}
+              >
+                {objNums.map((n) => (
+                  <option key={n} value={n}>
+                    {shortOf(n)}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
           <Field label="Estado">
             <Select value={status} onChange={(e) => setStatus(e.target.value as BetStatus)}>
               {BET_STATUSES.map((s) => (
@@ -1731,13 +1758,15 @@ function BetFormModal({
             </Select>
           </Field>
         </div>
-        <Field label="Etiqueta del objetivo">
-          <TextInput
-            value={objective}
-            onChange={(e) => setObjective(e.target.value)}
-            placeholder="Obj. 1 — Escalar trii pro"
-          />
-        </Field>
+        {!useLines && (
+          <Field label="Etiqueta del objetivo">
+            <TextInput
+              value={objective}
+              onChange={(e) => setObjective(e.target.value)}
+              placeholder="Obj. 1 — Escalar trii pro"
+            />
+          </Field>
+        )}
         <div style={{ display: "flex", gap: 12 }}>
           <Field label="Equipo (iniciales)">
             <TextInput
@@ -1773,6 +1802,39 @@ function BetFormModal({
             </Select>
           </Field>
         </div>
+        {techTeam.length > 0 && (
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: -6 }}>
+            {techTeam.map((p) => {
+              const ini = p.initials;
+              const inTeam = parseTeam(teamRaw).includes(ini);
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  title={p.name}
+                  onClick={() => {
+                    const cur = parseTeam(teamRaw);
+                    setTeamRaw(
+                      (inTeam ? cur.filter((x) => x !== ini) : [...cur, ini]).join(", ")
+                    );
+                  }}
+                  style={{
+                    padding: "3px 8px",
+                    borderRadius: 999,
+                    fontSize: 11,
+                    fontFamily: "inherit",
+                    cursor: "pointer",
+                    border: "1px solid rgb(var(--surface-2))",
+                    background: inTeam ? "rgb(var(--primary-dim))" : "transparent",
+                    color: inTeam ? "rgb(var(--primary))" : "rgb(var(--fg-3))",
+                  }}
+                >
+                  {ini} · {p.name.split(" ")[0]}
+                </button>
+              );
+            })}
+          </div>
+        )}
         <Field label="Último update (opcional)">
           <TextArea
             value={lastUpdate}
