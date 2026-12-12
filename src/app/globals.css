@@ -77,3 +77,30 @@ body {
   from { transform: translateX(20px); opacity: 0; }
   to { transform: translateX(0); opacity: 1; }
 }
+
+/* Encabezado en pantallas chicas: logo y ciclo arriba, tabs con scroll abajo. */
+@media (max-width: 720px) {
+  .ct-header {
+    grid-template-columns: 1fr auto !important;
+    gap: 12px !important;
+    padding: 14px 14px 10px !important;
+  }
+  .ct-nav {
+    grid-column: 1 / -1;
+    order: 3;
+    justify-content: flex-start !important;
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin: 0 -14px;
+    padding: 0 14px;
+  }
+  .ct-nav::-webkit-scrollbar {
+    display: none;
+  }
+  .ct-nav button {
+    min-height: 36px;
+  }
+  .ct-cycle-text {
+    display: none;
+  }
+}

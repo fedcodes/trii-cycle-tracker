@@ -40,6 +40,7 @@ export default function Shell({
       }}
     >
       <header
+        className="ct-header"
         style={{
           display: "grid",
           gridTemplateColumns: "auto 1fr auto",
@@ -79,7 +80,7 @@ export default function Shell({
           </div>
         </div>
 
-        <nav style={{ display: "flex", gap: 2, justifyContent: "center" }}>
+        <nav className="ct-nav" style={{ display: "flex", gap: 2, justifyContent: "center" }}>
           {TABS.map((t) => (
             <button
               key={t}
@@ -94,6 +95,8 @@ export default function Shell({
                 padding: "7px 14px",
                 borderRadius: 6,
                 cursor: "pointer",
+                whiteSpace: "nowrap",
+                flexShrink: 0,
               }}
             >
               {t}
@@ -104,7 +107,7 @@ export default function Shell({
         <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
           {cycle && (
             <>
-              <div style={{ textAlign: "right" }}>
+              <div className="ct-cycle-text" style={{ textAlign: "right" }}>
                 <div
                   style={{
                     fontSize: 10.5,

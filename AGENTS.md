@@ -22,3 +22,39 @@ These defaults are optimized for AI coding agents (and humans) working on apps t
   needed. Always curl https://ai-gateway.vercel.sh/v1/models first; never trust model IDs from memory
 - For durable agent loops or untrusted code: use Workflow (pause/resume/state) + Sandbox; use Vercel MCP for secure infra access
 <!-- VERCEL BEST PRACTICES END -->
+
+## Discovery: actualización en bloque
+
+El tab Discovery es un tablero por PO: cada proyecto (`discovery_tasks`) vive en la
+tarjeta de su `owner` (PO); si tiene `designer`, se muestra en el proyecto. Los
+proyectos en `ready` van plegados al final.
+
+Para actualizar varios proyectos de una vez (pensado para Claude), abre
+`/?tab=discovery&bulk=1` o el botón **Actualizar en bloque**:
+
+1. **Ver datos actuales** muestra todos los proyectos en JSON (sirve de respaldo).
+2. En **Aplicar cambios** pega una lista de operaciones, pulsa **Vista previa**,
+   revisa cada cambio y pulsa **Aplicar**. Si hay errores no se aplica nada.
+
+Operaciones (los nombres se comparan sin importar mayúsculas; si hay dos con el
+mismo nombre, usa `"id"` en vez de `"match"`):
+
+```json
+[
+  {"op": "set", "match": "Onboarding Chile", "set": {"owner": "Jacobo Arango Giraldo", "stage": "design"}},
+  {"op": "note", "match": "Onboarding Chile", "text": "Arrancó research", "date": "2026-12-12"},
+  {"op": "rename_person", "from": ["Jacobo Arango", "Jacobo Giraldo"], "to": "Jacobo Arango Giraldo"},
+  {"op": "add", "name": "triiBlack", "stage": "research", "owner": "Nicolas Casanova", "designer": null}
+]
+```
+
+Campos editables: `name`, `stage` (backlog, research, design, ready), `owner`,
+`designer`, `priority` (high, med, low), `figma`, `notes`, `handoff_date`
+(AAAA-MM-DD, fecha estimada en que pasa a design). `note` agrega una línea
+fechada al inicio de las notas. Cambiar `stage` también sincroniza la idea del
+backlog vinculada, igual que en el formulario.
+
+`handoff_date` necesita la migración de `supabase/schema.sql`
+(`alter table discovery_tasks add column if not exists handoff_date date;`).
+Mientras no exista la columna, el formulario no muestra la fecha y el panel la
+rechaza.

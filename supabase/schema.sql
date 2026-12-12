@@ -242,6 +242,9 @@ alter table discovery_tasks drop constraint if exists discovery_tasks_cycle_id_f
 alter table discovery_tasks add constraint discovery_tasks_cycle_id_fkey
   foreign key (cycle_id) references cycles(id) on delete set null;
 
+-- Fecha estimada en que un proyecto pasa de research a design (tablero por PO).
+alter table discovery_tasks add column if not exists handoff_date date;
+
 -- Consolidar cards duplicadas por objetivo (una por ciclo hasta ahora): se
 -- conserva la que tiene tasks (luego la que tiene PO), y las tasks de las
 -- demás se re-apuntan a ella antes de borrarlas.

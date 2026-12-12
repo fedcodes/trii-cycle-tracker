@@ -110,6 +110,9 @@ export interface DiscoveryTaskRow {
   priority: DiscoveryPriority;
   figma: string | null;
   notes: string;
+  // Fecha estimada en que pasa de research a design (migración handoff_date).
+  // Opcional: si la columna aún no existe en la base, no viene en la fila.
+  handoff_date?: string | null;
   position: number;
   created_at: string;
   updated_at: string;

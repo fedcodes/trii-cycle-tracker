@@ -1,52 +1,30 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  DndContext,
-  PointerSensor,
-  useDraggable,
-  useDroppable,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-} from "@dnd-kit/core";
-import { CSS } from "@dnd-kit/utilities";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
-  DiscoveryObjectiveRow,
   DiscoveryPriority,
-  DiscoveryStage,
   DiscoveryStageId,
   DiscoveryTaskRow,
 } from "@/lib/types";
-import {
-  DISCOVERY_STAGES,
-  PRIORITY_TONES,
-  STAGE_TONES,
-} from "@/lib/cycle-utils";
-import { useObjectives } from "@/lib/objectives-context";
+import { DISCOVERY_STAGES, PRIORITY_TONES, STAGE_TONES } from "@/lib/cycle-utils";
 import {
   deleteDiscoveryTask,
   fetchBacklogIdeas,
   fetchDiscovery,
-  insertDiscoveryObjective,
   insertDiscoveryTask,
   updateBacklogIdea,
-  updateDiscoveryObjective,
   updateDiscoveryTask,
-  updateObjective,
 } from "@/lib/db";
 import type { BacklogIdeaRow, BacklogStatus } from "@/lib/supabase";
 import {
   STAGE_TO_BACKLOG_STATUS,
   importBacklogIdeaToDiscovery,
 } from "@/lib/backlog-discovery";
-import type { ObjectiveRow } from "@/lib/types";
 import {
   DangerConfirmButton,
   ErrorBanner,
   Field,
   GhostButton,
-  LegendDot,
   LoadingState,
   Modal,
   PrimaryButton,
@@ -69,23 +47,93 @@ const BACKLOG_STATUSES: BacklogStatus[] = [
 ];
 
 type TaskFormTarget = { task: DiscoveryTaskRow | null; stage: DiscoveryStageId };
+type StageFilter = "todo" | "activos" | "research" | "design" | "backlog";
 
-// Tablero único de Discovery: persiste entre ciclos (no depende del ciclo activo).
+const NO_PO = "__sin_po__";
+
+// ── Personas ───────────────────────────────────────────────
+// Un nombre suelto ("Jacobo") se une al nombre completo si hay uno solo que
+// empiece igual ("Jacobo Arango Giraldo"). Mayúsculas y espacios no cuentan.
+function buildPersonCanon(names: (string | null)[]) {
+  const clean = names.map((n) => n?.trim()).filter(Boolean) as string[];
+  const byLower = new Map<string, string>();
+  for (const n of clean) {
+    const k = n.toLowerCase();
+    const prev = byLower.get(k);
+    if (!prev || n.length > prev.length) byLower.set(k, n);
+  }
+  const full = [...byLower.values()].filter((n) => n.includes(" "));
+  return (name: string | null | undefined): string | null => {
+    const n = name?.trim();
+    if (!n) return null;
+    const k = n.toLowerCase();
+    if (!n.includes(" ")) {
+      const hits = full.filter((f) => f.split(/\s+/)[0].toLowerCase() === k);
+      if (hits.length === 1) return hits[0];
+    }
+    return byLower.get(k) ?? n;
+  };
+}
+
+function initials(name: string) {
+  const parts = name.trim().split(/\s+/);
+  const a = parts[0]?.[0] ?? "";
+  const b = parts.length > 1 ? parts[parts.length - 1][0] : "";
+  return (a + b).toUpperCase();
+}
+
+function firstName(name: string) {
+  return name.trim().split(/\s+/)[0];
+}
+
+function shortDate(iso: string | null | undefined) {
+  if (!iso) return null;
+  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
+  if (!y || !m || !d) return iso;
+  const months = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+  return `${d} ${months[m - 1]}`;
+}
+
+function useNarrow(max = 720) {
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia(`(max-width: ${max}px)`);
+    const on = () => setNarrow(mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, [max]);
+  return narrow;
+}
+
+function sortByPriority(a: DiscoveryTaskRow, b: DiscoveryTaskRow) {
+  return (
+    PRIORITIES.indexOf(a.priority) - PRIORITIES.indexOf(b.priority) ||
+    a.position - b.position
+  );
+}
+
+// ── Tab ────────────────────────────────────────────────────
+
+// Tablero de Discovery por PO: cada proyecto vive con su PO de research a
+// design; si tiene diseñador, aparece en el proyecto. Persiste entre ciclos.
 export default function DiscoveryTab() {
-  const {
-    activeObjectives,
-    colorOf,
-    objectives: catalog,
-    reload: reloadCatalog,
-  } = useObjectives();
-  const [objectives, setObjectives] = useState<DiscoveryObjectiveRow[]>([]);
   const [tasks, setTasks] = useState<DiscoveryTaskRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [formTarget, setFormTarget] = useState<TaskFormTarget | null>(null);
   const [backlogIdeas, setBacklogIdeas] = useState<BacklogIdeaRow[]>([]);
   const [showBacklogPicker, setShowBacklogPicker] = useState(false);
-  const syncedRef = useRef(false);
+  const [showBulk, setShowBulk] = useState(false);
+  const [filter, setFilter] = useState<StageFilter>("todo");
+  const [showReady, setShowReady] = useState(false);
+  const narrow = useNarrow();
+
+  // ?bulk=1 abre el panel de actualización en bloque (lo usa Claude).
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.search);
+    if (p.get("bulk") === "1") setShowBulk(true);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -101,87 +149,60 @@ export default function DiscoveryTab() {
     };
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    syncedRef.current = false;
-    (async () => {
-      try {
-        const data = await fetchDiscovery();
-        if (cancelled) return;
-        setObjectives(data.objectives);
-        setTasks(data.tasks);
-        setError(null);
-      } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
+  const load = useCallback(async () => {
+    try {
+      const data = await fetchDiscovery();
+      setTasks(data.tasks);
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  // Los objetivos del catálogo (Admin) aparecen acá automáticamente:
-  // al cargar, se crea la card para cada objetivo activo que falte.
   useEffect(() => {
-    if (loading || syncedRef.current || activeObjectives.length === 0) return;
-    syncedRef.current = true;
-    const have = new Set(objectives.map((o) => o.obj_num));
-    const missing = activeObjectives.filter((o) => !have.has(o.num));
-    if (missing.length === 0) return;
-    (async () => {
-      let position = objectives.length
-        ? Math.max(...objectives.map((o) => o.position)) + 1
-        : 0;
-      const created: DiscoveryObjectiveRow[] = [];
-      for (const cat of missing) {
-        const { data, error: err } = await insertDiscoveryObjective({
-          cycle_id: null,
-          obj_num: cat.num,
-          name: cat.label,
-          short_name: cat.short_name,
-          description: "",
-          metric: "",
-          target: "",
-          po: null,
-          designer: null,
-          context: null,
-          position: position++,
-        });
-        if (err) {
-          setError(err);
-          return;
-        }
-        if (data) created.push(data);
-      }
-      if (created.length) setObjectives((prev) => [...prev, ...created]);
-    })();
-  }, [loading, activeObjectives, objectives]);
+    load();
+  }, [load]);
 
-  const patchTask = useCallback(
-    async (id: string, patch: Partial<DiscoveryTaskRow>) => {
-      const current = tasks.find((t) => t.id === id);
+  // La columna handoff_date se agrega con una migración; mientras no exista,
+  // la fecha de paso a design no se muestra ni se guarda.
+  const hasHandoff = useMemo(
+    () => tasks.some((t) => Object.prototype.hasOwnProperty.call(t, "handoff_date")),
+    [tasks]
+  );
+
+  // Guarda un cambio y sincroniza la idea del backlog si cambió la etapa.
+  const savePatch = useCallback(
+    async (current: DiscoveryTaskRow | undefined, id: string, patch: Partial<DiscoveryTaskRow>) => {
       setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
       const err = await updateDiscoveryTask(id, patch);
-      if (err) {
-        setError(err);
-        return;
-      }
-      // Sync al backlog: la idea de origen sigue la etapa de la task.
+      if (err) return err;
       const backlogId =
         patch.backlog_id !== undefined ? patch.backlog_id : current?.backlog_id;
       if (backlogId && patch.stage && patch.stage !== current?.stage) {
         const status = STAGE_TO_BACKLOG_STATUS[patch.stage];
         const bErr = await updateBacklogIdea(backlogId, { status });
-        if (bErr) setError(bErr);
-        else
-          setBacklogIdeas((prev) =>
-            prev.map((b) => (b.id === backlogId ? { ...b, status } : b))
-          );
+        if (bErr) return bErr;
+        setBacklogIdeas((prev) =>
+          prev.map((b) => (b.id === backlogId ? { ...b, status } : b))
+        );
       }
+      return null;
     },
-    [tasks]
+    []
+  );
+
+  const patchTask = useCallback(
+    async (id: string, patch: Partial<DiscoveryTaskRow>) => {
+      const err = await savePatch(
+        tasks.find((t) => t.id === id),
+        id,
+        patch
+      );
+      if (err) setError(err);
+    },
+    [tasks, savePatch]
   );
 
   const removeTask = useCallback(async (id: string) => {
@@ -190,13 +211,17 @@ export default function DiscoveryTab() {
     if (err) setError(err);
   }, []);
 
+  const nextPosition = useCallback(
+    () => (tasks.length ? Math.max(...tasks.map((t) => t.position)) + 1 : 0),
+    [tasks]
+  );
+
   const createTask = useCallback(
     async (draft: TaskDraft) => {
-      const position = tasks.length ? Math.max(...tasks.map((t) => t.position)) + 1 : 0;
       const { data, error: err } = await insertDiscoveryTask({
         ...draft,
         cycle_id: null,
-        position,
+        position: nextPosition(),
       });
       if (err || !data) {
         setError(err ?? "No se pudo crear el item");
@@ -205,184 +230,330 @@ export default function DiscoveryTab() {
       setTasks((prev) => [...prev, data]);
       return true;
     },
+    [nextPosition]
+  );
+
+  const importFromBacklog = useCallback(async (idea: BacklogIdeaRow) => {
+    const { task, syncedStatus, error: err } = await importBacklogIdeaToDiscovery(idea);
+    if (err || !task) {
+      setError(err ?? "No se pudo importar la idea");
+      return false;
+    }
+    setTasks((prev) => [...prev, task]);
+    if (syncedStatus)
+      setBacklogIdeas((prev) =>
+        prev.map((b) => (b.id === idea.id ? { ...b, status: syncedStatus } : b))
+      );
+    return true;
+  }, []);
+
+  // Aplica un plan del panel en bloque: un patch por item y los items nuevos.
+  const applyPlan = useCallback(
+    async (plan: BulkPlan) => {
+      const errors: string[] = [];
+      for (const [id, patch] of plan.patches) {
+        const err = await savePatch(
+          tasks.find((t) => t.id === id),
+          id,
+          patch
+        );
+        if (err) errors.push(`${tasks.find((t) => t.id === id)?.name ?? id}: ${err}`);
+      }
+      let position = nextPosition();
+      for (const draft of plan.adds) {
+        const { error: err } = await insertDiscoveryTask({
+          ...draft,
+          cycle_id: null,
+          position: position++,
+        });
+        if (err) errors.push(`${draft.name}: ${err}`);
+      }
+      await load();
+      return errors;
+    },
+    [tasks, savePatch, nextPosition, load]
+  );
+
+  const canon = useMemo(
+    () => buildPersonCanon(tasks.flatMap((t) => [t.owner, t.designer])),
     [tasks]
   );
 
-  // Importa una idea del backlog como task del tablero (queda linkeada por backlog_id).
-  const importFromBacklog = useCallback(
-    async (idea: BacklogIdeaRow) => {
-      const { task, syncedStatus, error: err } = await importBacklogIdeaToDiscovery(idea);
-      if (err || !task) {
-        setError(err ?? "No se pudo importar la idea");
-        return false;
-      }
-      setTasks((prev) => [...prev, task]);
-      if (syncedStatus)
-        setBacklogIdeas((prev) =>
-          prev.map((b) => (b.id === idea.id ? { ...b, status: syncedStatus } : b))
-        );
-      return true;
-    },
-    []
-  );
-
-  const patchObjective = useCallback(
-    async (id: string, patch: Partial<DiscoveryObjectiveRow>) => {
-      setObjectives((prev) => prev.map((o) => (o.id === id ? { ...o, ...patch } : o)));
-      const err = await updateDiscoveryObjective(id, patch);
-      if (err) setError(err);
-    },
-    []
-  );
-
-  // PO / Diseño viven en el catálogo global (tab Admin).
-  const patchCatalogObjective = useCallback(
-    async (id: string, patch: Partial<ObjectiveRow>) => {
-      const err = await updateObjective(id, patch);
-      if (err) setError(err);
-      else await reloadCatalog();
-    },
-    [reloadCatalog]
-  );
-
-  const objById = useMemo(
-    () => new Map(objectives.map((o) => [o.id, o])),
-    [objectives]
-  );
-
-  // Cards visibles: se ocultan los objetivos desactivados en Admin.
-  const visibleObjectives = useMemo(() => {
-    const catByNum = new Map(catalog.map((o) => [o.num, o]));
-    return objectives.filter((o) => {
-      const cat = catByNum.get(o.obj_num);
-      return !cat || cat.active;
-    });
-  }, [objectives, catalog]);
-
-  // Para los datalists de responsables: nombres ya usados en el ciclo.
   const knownPeople = useMemo(() => {
     const s = new Set<string>();
     tasks.forEach((t) => {
-      if (t.owner) s.add(t.owner);
-      if (t.designer) s.add(t.designer);
-    });
-    objectives.forEach((o) => {
-      if (o.po) s.add(o.po);
-      if (o.designer) s.add(o.designer);
+      const o = canon(t.owner);
+      const d = canon(t.designer);
+      if (o) s.add(o);
+      if (d) s.add(d);
     });
     return [...s].sort();
-  }, [tasks, objectives]);
+  }, [tasks, canon]);
 
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+  const open = useMemo(() => tasks.filter((t) => t.stage !== "ready"), [tasks]);
+  const ready = useMemo(
+    () =>
+      tasks
+        .filter((t) => t.stage === "ready")
+        .sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? "")),
+    [tasks]
+  );
 
-  const handleDragEnd = (event: DragEndEvent) => {
-    const { active, over } = event;
-    if (!over) return;
-    const stage = over.id as DiscoveryStageId;
-    const task = tasks.find((t) => t.id === active.id);
-    if (task && task.stage !== stage) patchTask(task.id, { stage });
+  const counts = useMemo(
+    () => ({
+      research: open.filter((t) => t.stage === "research").length,
+      design: open.filter((t) => t.stage === "design").length,
+      backlog: open.filter((t) => t.stage === "backlog").length,
+      noPo: open.filter((t) => !canon(t.owner)).length,
+    }),
+    [open, canon]
+  );
+
+  // Grupos por PO. Orden: más proyectos activos primero, "Sin PO" al final.
+  const groups = useMemo(() => {
+    const m = new Map<string, DiscoveryTaskRow[]>();
+    for (const t of open) {
+      const k = canon(t.owner) ?? NO_PO;
+      if (!m.has(k)) m.set(k, []);
+      m.get(k)!.push(t);
+    }
+    const active = (list: DiscoveryTaskRow[]) =>
+      list.filter((t) => t.stage === "research" || t.stage === "design").length;
+    return [...m.entries()]
+      .map(([po, list]) => ({ po, list }))
+      .sort((a, b) => {
+        if (a.po === NO_PO) return 1;
+        if (b.po === NO_PO) return -1;
+        return active(b.list) - active(a.list) || b.list.length - a.list.length || a.po.localeCompare(b.po);
+      });
+  }, [open, canon]);
+
+  // Carga de diseño: en design ahora y lo que viene desde research.
+  const designLoad = useMemo(() => {
+    const m = new Map<string, { now: number; next: number }>();
+    for (const t of open) {
+      const d = canon(t.designer);
+      if (!d) continue;
+      const v = m.get(d) ?? { now: 0, next: 0 };
+      if (t.stage === "design") v.now++;
+      else if (t.stage === "research") v.next++;
+      else continue;
+      m.set(d, v);
+    }
+    return [...m.entries()].sort((a, b) => b[1].now + b[1].next - (a[1].now + a[1].next));
+  }, [open, canon]);
+
+  const showStage = (s: DiscoveryStageId) => {
+    if (filter === "todo") return s !== "ready";
+    if (filter === "activos") return s === "research" || s === "design";
+    return s === filter;
   };
 
+  const visibleGroups = groups.filter((g) => g.list.some((t) => showStage(t.stage)));
+
   if (loading) return <LoadingState label="Cargando discovery…" />;
+
+  const pad = narrow ? "16px 14px" : "22px 28px";
 
   return (
     <>
       {error && <ErrorBanner message={`Error: ${error}`} />}
-      <DiscoverySummary tasks={tasks} />
-      {/* Cards solo para objetivos estratégicos; los especiales (num >= 90,
-          Arquitectura / Asks) siguen disponibles en el dropdown del form. */}
-      <ObjectivesOverview
-        objectives={visibleObjectives.filter((o) => o.obj_num < 90)}
-        tasks={tasks}
-        onPatch={patchObjective}
-        onPatchCatalog={patchCatalogObjective}
-      />
 
-      <div style={{ padding: "18px 28px 24px" }}>
+      <div style={{ padding: pad, display: "flex", flexDirection: "column", gap: 16 }}>
+        {/* Encabezado */}
         <div
           style={{
             display: "flex",
-            alignItems: "baseline",
+            alignItems: "flex-start",
             justifyContent: "space-between",
-            marginBottom: 14,
             gap: 12,
             flexWrap: "wrap",
           }}
         >
-          <div>
-            <div style={{ fontSize: 13, fontWeight: 700 }}>Tablero de discovery</div>
-            <div style={{ fontSize: 11, color: "rgb(var(--fg-3))", marginTop: 2 }}>
-              Arrastra las cards entre etapas · click para editar · ordenado por prioridad
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: narrow ? 17 : 19, fontWeight: 700, letterSpacing: "-0.01em" }}>
+              Discovery por PO
+            </div>
+            <div style={{ fontSize: 12, color: "rgb(var(--fg-3))", marginTop: 3, maxWidth: 560 }}>
+              Cada proyecto vive con su PO, de research a design. Si tiene diseñador, aparece en el
+              proyecto.
             </div>
           </div>
-          <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-            {visibleObjectives.map((o) => (
-              <LegendDot key={o.id} c={colorOf(o.obj_num)} label={o.short_name} />
-            ))}
-            <button
-              onClick={() => setShowBacklogPicker(true)}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 7,
-                padding: "6px 11px",
-                background: "rgb(var(--primary-dim))",
-                color: "rgb(var(--primary))",
-                border: "1px solid rgb(var(--primary-dim))",
-                borderRadius: 5,
-                fontFamily: "inherit",
-                fontSize: 11,
-                fontWeight: 600,
-                letterSpacing: "-0.003em",
-                cursor: "pointer",
-              }}
-            >
-              <svg width="11" height="11" viewBox="0 0 12 12" fill="none">
-                <path
-                  d="M6 2 V10 M2 6 H10"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                />
-              </svg>
-              Agregar del backlog
-            </button>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <ActionButton primary onClick={() => setFormTarget({ task: null, stage: "research" })}>
+              + Nuevo proyecto
+            </ActionButton>
+            <ActionButton onClick={() => setShowBacklogPicker(true)}>Agregar del backlog</ActionButton>
+            <ActionButton onClick={() => setShowBulk(true)}>Actualizar en bloque</ActionButton>
           </div>
         </div>
-        <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
+
+        {/* Totales */}
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: narrow ? "repeat(2, 1fr)" : "repeat(4, 1fr)",
+            gap: 10,
+          }}
+        >
+          <StatTile label="Research" value={counts.research} tone={STAGE_TONES.research} />
+          <StatTile label="Design" value={counts.design} tone={STAGE_TONES.design} />
+          <StatTile label="Backlog" value={counts.backlog} tone={STAGE_TONES.backlog} />
+          <StatTile label="Sin PO" value={counts.noPo} tone="rgb(var(--red))" />
+        </div>
+
+        {/* Filtro por etapa */}
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          {(
+            [
+              ["todo", "Todo", counts.research + counts.design + counts.backlog],
+              ["activos", "Activos", counts.research + counts.design],
+              ["research", "Research", counts.research],
+              ["design", "Design", counts.design],
+              ["backlog", "Backlog", counts.backlog],
+            ] as [StageFilter, string, number][]
+          ).map(([id, label, n]) => (
+            <Chip key={id} active={filter === id} onClick={() => setFilter(id)}>
+              {label} · {n}
+            </Chip>
+          ))}
+        </div>
+
+        {/* Carga de diseño */}
+        {designLoad.length > 0 && (
           <div
             style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(4, 1fr)",
-              gap: 12,
-              alignItems: "stretch",
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+              flexWrap: "wrap",
+              padding: "10px 12px",
+              background: "rgb(var(--surface-0))",
+              border: "1px solid rgb(var(--surface-2))",
+              borderRadius: 10,
             }}
           >
-            {DISCOVERY_STAGES.map((s) => (
-              <KanbanColumn
-                key={s.id}
-                stage={s}
-                tasks={tasks
-                  .filter((t) => t.stage === s.id)
-                  .sort(
-                    (a, b) =>
-                      PRIORITIES.indexOf(a.priority) - PRIORITIES.indexOf(b.priority) ||
-                      a.position - b.position
-                  )}
-                objById={objById}
-                onAdd={() => setFormTarget({ task: null, stage: s.id })}
-                onOpen={(t) => setFormTarget({ task: t, stage: t.stage })}
-              />
+            <span style={{ fontSize: 11, fontWeight: 600, color: "rgb(var(--fg-3))" }}>
+              Carga de diseño
+            </span>
+            {designLoad.map(([name, v]) => (
+              <span
+                key={name}
+                style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11.5 }}
+              >
+                <PersonDot name={name} size={20} />
+                <span style={{ fontWeight: 600 }}>{firstName(name)}</span>
+                <span style={{ color: "rgb(var(--fg-3))" }}>
+                  {v.now} en design{v.next ? ` · ${v.next} viene` : ""}
+                  {v.next > 1 ? "n" : ""}
+                </span>
+              </span>
             ))}
           </div>
-        </DndContext>
+        )}
+
+        {/* Tarjetas por PO */}
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: narrow ? "1fr" : "repeat(auto-fill, minmax(330px, 1fr))",
+            gap: 12,
+            alignItems: "start",
+          }}
+        >
+          {visibleGroups.map((g) => (
+            <POCard
+              key={g.po}
+              po={g.po === NO_PO ? null : g.po}
+              list={g.list}
+              showStage={showStage}
+              canon={canon}
+              narrow={narrow}
+              backlogOnly={filter === "backlog"}
+              onOpen={(t) => setFormTarget({ task: t, stage: t.stage })}
+            />
+          ))}
+          {visibleGroups.length === 0 && (
+            <div style={{ fontSize: 12, color: "rgb(var(--fg-3))", padding: "20px 4px" }}>
+              No hay proyectos en esta etapa.
+            </div>
+          )}
+        </div>
+
+        {/* Ready */}
+        <div
+          style={{
+            border: "1px solid rgb(var(--surface-2))",
+            borderRadius: 10,
+            background: "rgb(var(--surface-0))",
+          }}
+        >
+          <button
+            onClick={() => setShowReady((v) => !v)}
+            style={{
+              width: "100%",
+              minHeight: 44,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              padding: "10px 14px",
+              background: "transparent",
+              border: "none",
+              color: "rgb(var(--fg))",
+              fontFamily: "inherit",
+              fontSize: 12.5,
+              fontWeight: 600,
+              cursor: "pointer",
+            }}
+          >
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              <span
+                style={{ width: 8, height: 8, borderRadius: 2, background: STAGE_TONES.ready }}
+              />
+              Ready para desarrollo · {ready.length}
+            </span>
+            <span style={{ color: "rgb(var(--fg-3))", fontSize: 11 }}>
+              {showReady ? "Ocultar" : "Ver"}
+            </span>
+          </button>
+          {showReady && (
+            <div style={{ padding: "0 14px 12px", display: "flex", flexDirection: "column" }}>
+              {ready.map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => setFormTarget({ task: t, stage: t.stage })}
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: 10,
+                    padding: "9px 0",
+                    minHeight: 36,
+                    background: "transparent",
+                    border: "none",
+                    borderTop: "1px solid rgb(var(--surface-2) / 0.6)",
+                    color: "rgb(var(--fg-2))",
+                    fontFamily: "inherit",
+                    fontSize: 12,
+                    textAlign: "left",
+                    cursor: "pointer",
+                  }}
+                >
+                  <span style={{ minWidth: 0 }}>{t.name}</span>
+                  <span style={{ color: "rgb(var(--fg-4))", whiteSpace: "nowrap" }}>
+                    {[canon(t.owner), canon(t.designer)].filter(Boolean).map((n) => firstName(n!)).join(" · ")}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       {formTarget && (
         <TaskFormModal
           target={formTarget}
-          objectives={visibleObjectives}
           knownPeople={knownPeople}
+          hasHandoff={hasHandoff}
           onClose={() => setFormTarget(null)}
           onCreate={createTask}
           onPatch={patchTask}
@@ -398,7 +569,920 @@ export default function DiscoveryTab() {
           onClose={() => setShowBacklogPicker(false)}
         />
       )}
+
+      {showBulk && (
+        <BulkUpdateModal
+          tasks={tasks}
+          hasHandoff={hasHandoff}
+          onApply={applyPlan}
+          onClose={() => setShowBulk(false)}
+        />
+      )}
     </>
+  );
+}
+
+// ── Piezas del tablero ─────────────────────────────────────
+
+function ActionButton({
+  children,
+  onClick,
+  primary,
+}: {
+  children: React.ReactNode;
+  onClick: () => void;
+  primary?: boolean;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      style={{
+        minHeight: 36,
+        padding: "7px 12px",
+        background: primary ? "rgb(var(--primary-dim))" : "rgb(var(--surface-1))",
+        color: primary ? "rgb(var(--primary))" : "rgb(var(--fg-2))",
+        border: `1px solid ${primary ? "rgb(var(--primary-dim))" : "rgb(var(--surface-2))"}`,
+        borderRadius: 7,
+        fontFamily: "inherit",
+        fontSize: 12,
+        fontWeight: 600,
+        cursor: "pointer",
+        whiteSpace: "nowrap",
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
+function Chip({
+  children,
+  active,
+  onClick,
+}: {
+  children: React.ReactNode;
+  active: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      style={{
+        minHeight: 36,
+        padding: "6px 12px",
+        borderRadius: 999,
+        border: `1px solid ${active ? "rgb(var(--fg-3))" : "rgb(var(--surface-2))"}`,
+        background: active ? "rgb(var(--surface-1))" : "transparent",
+        color: active ? "rgb(var(--fg))" : "rgb(var(--fg-3))",
+        fontFamily: "inherit",
+        fontSize: 12,
+        fontWeight: 500,
+        cursor: "pointer",
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
+function StatTile({ label, value, tone }: { label: string; value: number; tone: string }) {
+  return (
+    <div
+      style={{
+        padding: "10px 12px",
+        background: "rgb(var(--surface-0))",
+        border: "1px solid rgb(var(--surface-2))",
+        borderRadius: 10,
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+        <span style={{ width: 7, height: 7, borderRadius: 2, background: tone }} />
+        <span style={{ fontSize: 11, color: "rgb(var(--fg-3))" }}>{label}</span>
+      </div>
+      <div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>{value}</div>
+    </div>
+  );
+}
+
+function PersonDot({ name, size = 26, muted }: { name: string; size?: number; muted?: boolean }) {
+  return (
+    <span
+      title={name}
+      style={{
+        width: size,
+        height: size,
+        borderRadius: "50%",
+        flexShrink: 0,
+        background: muted ? "rgb(var(--surface-2))" : "rgb(var(--surface-2))",
+        color: "rgb(var(--fg))",
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        fontSize: Math.round(size * 0.38),
+        fontWeight: 700,
+      }}
+    >
+      {initials(name)}
+    </span>
+  );
+}
+
+function POCard({
+  po,
+  list,
+  showStage,
+  canon,
+  narrow,
+  backlogOnly,
+  onOpen,
+}: {
+  po: string | null;
+  list: DiscoveryTaskRow[];
+  showStage: (s: DiscoveryStageId) => boolean;
+  canon: (n: string | null | undefined) => string | null;
+  narrow: boolean;
+  backlogOnly: boolean;
+  onOpen: (t: DiscoveryTaskRow) => void;
+}) {
+  const [backlogOpen, setBacklogOpen] = useState(false);
+  const by = (s: DiscoveryStageId) => list.filter((t) => t.stage === s).sort(sortByPriority);
+  const research = by("research");
+  const design = by("design");
+  const backlog = by("backlog");
+  const activeCount = research.length + design.length;
+  // En móvil el backlog arranca plegado; en escritorio, abierto.
+  const backlogExpanded = backlogOnly || !narrow || backlogOpen;
+
+  return (
+    <div
+      style={{
+        background: "rgb(var(--surface-0))",
+        border: `1px solid ${po ? "rgb(var(--surface-2))" : "rgb(var(--red) / 0.55)"}`,
+        borderRadius: 12,
+        padding: 14,
+        display: "flex",
+        flexDirection: "column",
+        gap: 12,
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        {po ? (
+          <PersonDot name={po} size={30} />
+        ) : (
+          <span
+            style={{
+              width: 30,
+              height: 30,
+              borderRadius: "50%",
+              border: "1px dashed rgb(var(--red))",
+              color: "rgb(var(--red))",
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              fontSize: 13,
+              fontWeight: 700,
+            }}
+          >
+            ?
+          </span>
+        )}
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontSize: 13.5, fontWeight: 700 }}>{po ?? "Sin PO"}</div>
+          <div style={{ fontSize: 11, color: "rgb(var(--fg-3))" }}>
+            {po ? "Product owner" : "Proyectos que necesitan un PO"}
+          </div>
+        </div>
+        <span
+          style={{
+            fontSize: 11,
+            padding: "3px 8px",
+            borderRadius: 999,
+            background: "rgb(var(--surface-1))",
+            color: activeCount ? "rgb(var(--fg))" : "rgb(var(--fg-3))",
+            whiteSpace: "nowrap",
+          }}
+        >
+          {activeCount} {activeCount === 1 ? "activo" : "activos"}
+        </span>
+      </div>
+
+      {showStage("research") && research.length > 0 && (
+        <StageSection stage="research" items={research} canon={canon} onOpen={onOpen} />
+      )}
+      {showStage("design") && design.length > 0 && (
+        <StageSection stage="design" items={design} canon={canon} onOpen={onOpen} />
+      )}
+      {showStage("backlog") && backlog.length > 0 &&
+        (backlogExpanded ? (
+          <StageSection stage="backlog" items={backlog} canon={canon} onOpen={onOpen} />
+        ) : (
+          <button
+            onClick={() => setBacklogOpen(true)}
+            style={{
+              minHeight: 40,
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              padding: "8px 10px",
+              background: "rgb(var(--surface-1))",
+              border: "none",
+              borderRadius: 8,
+              color: "rgb(var(--fg-2))",
+              fontFamily: "inherit",
+              fontSize: 12,
+              textAlign: "left",
+              cursor: "pointer",
+            }}
+          >
+            <span style={{ fontWeight: 600 }}>Backlog · {backlog.length}</span>
+            <span
+              style={{
+                color: "rgb(var(--fg-4))",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+                minWidth: 0,
+              }}
+            >
+              {backlog.map((t) => t.name).join(", ")}
+            </span>
+          </button>
+        ))}
+    </div>
+  );
+}
+
+function StageSection({
+  stage,
+  items,
+  canon,
+  onOpen,
+}: {
+  stage: DiscoveryStageId;
+  items: DiscoveryTaskRow[];
+  canon: (n: string | null | undefined) => string | null;
+  onOpen: (t: DiscoveryTaskRow) => void;
+}) {
+  const label = DISCOVERY_STAGES.find((s) => s.id === stage)?.label ?? stage;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+      <div
+        style={{
+          fontSize: 10.5,
+          fontWeight: 700,
+          letterSpacing: "0.04em",
+          textTransform: "uppercase",
+          color: STAGE_TONES[stage],
+        }}
+      >
+        {label} · {items.length}
+      </div>
+      {items.map((t) => (
+        <ItemRow key={t.id} task={t} canon={canon} onOpen={onOpen} />
+      ))}
+    </div>
+  );
+}
+
+function ItemRow({
+  task,
+  canon,
+  onOpen,
+}: {
+  task: DiscoveryTaskRow;
+  canon: (n: string | null | undefined) => string | null;
+  onOpen: (t: DiscoveryTaskRow) => void;
+}) {
+  const designer = canon(task.designer);
+  const prio = PRIORITY_TONES[task.priority];
+  const handoff = shortDate(task.handoff_date);
+
+  let who: React.ReactNode;
+  if (designer && task.stage === "research") {
+    who = (
+      <>
+        <PersonDot name={designer} size={18} />
+        <span>
+          <b style={{ fontWeight: 600, color: "rgb(var(--fg-2))" }}>{firstName(designer)}</b> lo
+          recibe en design
+        </span>
+        <span
+          style={{
+            padding: "1px 6px",
+            borderRadius: 4,
+            background: "rgb(var(--surface-2))",
+            color: handoff ? "rgb(var(--fg))" : "rgb(var(--fg-4))",
+          }}
+        >
+          {handoff ?? "sin fecha"}
+        </span>
+      </>
+    );
+  } else if (designer) {
+    who = (
+      <>
+        <PersonDot name={designer} size={18} />
+        <span>
+          <b style={{ fontWeight: 600, color: "rgb(var(--fg-2))" }}>{firstName(designer)}</b>{" "}
+          {task.stage === "design" ? "diseña" : "en diseño"}
+        </span>
+      </>
+    );
+  } else {
+    who = <span style={{ color: "rgb(var(--fg-4))" }}>Sin diseñador</span>;
+  }
+
+  return (
+    <button
+      onClick={() => onOpen(task)}
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 6,
+        padding: "9px 10px",
+        minHeight: 44,
+        background: "rgb(var(--surface-1))",
+        border: "none",
+        borderLeft: `3px solid ${STAGE_TONES[task.stage]}`,
+        borderRadius: 7,
+        color: "rgb(var(--fg))",
+        fontFamily: "inherit",
+        textAlign: "left",
+        cursor: "pointer",
+        width: "100%",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "flex-start", gap: 8, width: "100%" }}>
+        <span style={{ fontSize: 12.5, fontWeight: 600, flex: 1, minWidth: 0 }}>{task.name}</span>
+        <span
+          title={`Prioridad ${prio.label}`}
+          style={{ fontSize: 10.5, color: prio.c, whiteSpace: "nowrap", marginTop: 1 }}
+        >
+          {prio.label}
+        </span>
+      </div>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 6,
+          flexWrap: "wrap",
+          fontSize: 11,
+          color: "rgb(var(--fg-3))",
+        }}
+      >
+        {who}
+        {task.figma && (
+          <span style={{ marginLeft: "auto", display: "inline-flex" }}>
+            <FigmaIcon size={11} />
+          </span>
+        )}
+      </div>
+    </button>
+  );
+}
+
+// ── Formulario ─────────────────────────────────────────────
+
+type TaskDraft = Omit<
+  DiscoveryTaskRow,
+  "id" | "cycle_id" | "created_at" | "updated_at" | "position"
+>;
+
+function TaskFormModal({
+  target,
+  knownPeople,
+  hasHandoff,
+  onClose,
+  onCreate,
+  onPatch,
+  onDelete,
+}: {
+  target: TaskFormTarget;
+  knownPeople: string[];
+  hasHandoff: boolean;
+  onClose: () => void;
+  onCreate: (draft: TaskDraft) => Promise<boolean>;
+  onPatch: (id: string, patch: Partial<DiscoveryTaskRow>) => void;
+  onDelete: (id: string) => void;
+}) {
+  const { task } = target;
+  const [name, setName] = useState(task?.name ?? "");
+  const [stage, setStage] = useState<DiscoveryStageId>(task?.stage ?? target.stage);
+  const [owner, setOwner] = useState(task?.owner ?? "");
+  const [designer, setDesigner] = useState(task?.designer ?? "");
+  const [handoff, setHandoff] = useState(task?.handoff_date?.slice(0, 10) ?? "");
+  const [priority, setPriority] = useState<DiscoveryPriority>(task?.priority ?? "med");
+  const [figma, setFigma] = useState(task?.figma ?? "");
+  const [notes, setNotes] = useState(task?.notes ?? "");
+  const [saving, setSaving] = useState(false);
+
+  const valid = name.trim().length > 0;
+  const needsPo = (stage === "research" || stage === "design") && !owner.trim();
+
+  const submit = async () => {
+    if (!valid || saving) return;
+    setSaving(true);
+    const draft: TaskDraft = {
+      objective_id: task?.objective_id ?? null,
+      backlog_id: task?.backlog_id ?? null,
+      name: name.trim(),
+      stage,
+      owner: owner.trim() || null,
+      designer: designer.trim() || null,
+      priority,
+      figma: figma.trim() || null,
+      notes: notes.trim(),
+    };
+    if (hasHandoff) draft.handoff_date = handoff || null;
+    if (task) {
+      onPatch(task.id, draft);
+      setSaving(false);
+      onClose();
+      return;
+    }
+    const ok = await onCreate(draft);
+    setSaving(false);
+    if (ok) onClose();
+  };
+
+  return (
+    <Modal
+      title={task ? "Editar proyecto" : "Nuevo proyecto de discovery"}
+      subtitle={task ? task.name : "Queda en la tarjeta de su PO"}
+      onClose={onClose}
+      width={540}
+    >
+      <datalist id="known-people">
+        {knownPeople.map((p) => (
+          <option key={p} value={p} />
+        ))}
+      </datalist>
+      <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <Field label="Nombre">
+          <TextInput
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Historial de órdenes — web/app"
+            autoFocus
+          />
+        </Field>
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+          <Field label="Etapa">
+            <Select value={stage} onChange={(e) => setStage(e.target.value as DiscoveryStageId)}>
+              {DISCOVERY_STAGES.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Prioridad">
+            <Select
+              value={priority}
+              onChange={(e) => setPriority(e.target.value as DiscoveryPriority)}
+            >
+              <option value="high">Alta</option>
+              <option value="med">Media</option>
+              <option value="low">Baja</option>
+            </Select>
+          </Field>
+        </div>
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+          <Field label="PO responsable">
+            <TextInput
+              value={owner}
+              onChange={(e) => setOwner(e.target.value)}
+              placeholder="Juanita"
+              list="known-people"
+            />
+          </Field>
+          <Field label="Diseñador (opcional)">
+            <TextInput
+              value={designer}
+              onChange={(e) => setDesigner(e.target.value)}
+              placeholder="Jael"
+              list="known-people"
+            />
+          </Field>
+        </div>
+        {needsPo && (
+          <div style={{ fontSize: 11.5, color: "rgb(var(--yellow))" }}>
+            Un proyecto en research o design debería tener PO. Si lo guardas así, queda en la
+            tarjeta &quot;Sin PO&quot;.
+          </div>
+        )}
+        {hasHandoff && (
+          <Field label="Pasa a design (fecha estimada)">
+            <TextInput type="date" value={handoff} onChange={(e) => setHandoff(e.target.value)} />
+          </Field>
+        )}
+        <Field label="Link de Figma (opcional)">
+          <TextInput
+            value={figma}
+            onChange={(e) => setFigma(e.target.value)}
+            placeholder="https://www.figma.com/design/…"
+          />
+        </Field>
+        <Field label="Updates / notas">
+          <TextArea
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Estado actual, decisiones, contexto…"
+            rows={3}
+          />
+        </Field>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 8,
+            marginTop: 4,
+          }}
+        >
+          {task ? (
+            <DangerConfirmButton
+              label="Eliminar proyecto"
+              confirmLabel="Eliminar"
+              onConfirm={() => {
+                onDelete(task.id);
+                onClose();
+              }}
+            />
+          ) : (
+            <span />
+          )}
+          <div style={{ display: "flex", gap: 8 }}>
+            <GhostButton onClick={onClose}>Cancelar</GhostButton>
+            <PrimaryButton onClick={submit} disabled={!valid || saving}>
+              {saving ? "Guardando…" : task ? "Guardar cambios" : "Crear proyecto"}
+            </PrimaryButton>
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+// ── Actualización en bloque ────────────────────────────────
+// Panel para que Claude (o cualquiera) actualice varios proyectos de una vez:
+// se pega una lista de operaciones en JSON, se revisa la vista previa y se
+// aplica. Formato documentado en AGENTS.md ("Discovery: actualización en bloque").
+
+const EDITABLE = [
+  "name",
+  "stage",
+  "owner",
+  "designer",
+  "priority",
+  "figma",
+  "notes",
+  "handoff_date",
+] as const;
+type EditableField = (typeof EDITABLE)[number];
+
+export interface BulkPlan {
+  patches: Map<string, Partial<DiscoveryTaskRow>>;
+  adds: TaskDraft[];
+  lines: string[];
+  errors: string[];
+}
+
+const STAGE_IDS = DISCOVERY_STAGES.map((s) => s.id);
+const sameName = (a: string | null | undefined, b: string | null | undefined) =>
+  !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
+
+function checkFields(
+  obj: Record<string, unknown>,
+  hasHandoff: boolean,
+  where: string,
+  errors: string[]
+): Partial<DiscoveryTaskRow> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (!(EDITABLE as readonly string[]).includes(k)) {
+      errors.push(`${where}: el campo "${k}" no se puede editar`);
+      continue;
+    }
+    const f = k as EditableField;
+    if (f === "handoff_date" && !hasHandoff) {
+      errors.push(`${where}: falta la columna handoff_date en la base (correr la migración)`);
+      continue;
+    }
+    if (f === "stage" && !STAGE_IDS.includes(v as DiscoveryStageId)) {
+      errors.push(`${where}: etapa "${String(v)}" no existe (${STAGE_IDS.join(", ")})`);
+      continue;
+    }
+    if (f === "priority" && !PRIORITIES.includes(v as DiscoveryPriority)) {
+      errors.push(`${where}: prioridad "${String(v)}" no existe (high, med, low)`);
+      continue;
+    }
+    if (f === "name" && (typeof v !== "string" || !v.trim())) {
+      errors.push(`${where}: el nombre no puede quedar vacío`);
+      continue;
+    }
+    if (f === "handoff_date" && v !== null && !/^\d{4}-\d{2}-\d{2}$/.test(String(v))) {
+      errors.push(`${where}: handoff_date va como AAAA-MM-DD o null`);
+      continue;
+    }
+    if (v !== null && typeof v !== "string") {
+      errors.push(`${where}: "${k}" debe ser texto o null`);
+      continue;
+    }
+    const s = typeof v === "string" ? v.trim() : v;
+    out[f] = f === "notes" ? (s ?? "") : s === "" ? null : s;
+  }
+  return out as Partial<DiscoveryTaskRow>;
+}
+
+const show = (v: unknown) => (v === null || v === undefined || v === "" ? "—" : String(v));
+
+export function planBulk(input: string, tasks: DiscoveryTaskRow[], hasHandoff: boolean): BulkPlan {
+  const plan: BulkPlan = { patches: new Map(), adds: [], lines: [], errors: [] };
+  let ops: unknown;
+  try {
+    ops = JSON.parse(input);
+  } catch (e) {
+    plan.errors.push(`JSON inválido: ${e instanceof Error ? e.message : String(e)}`);
+    return plan;
+  }
+  if (!Array.isArray(ops)) ops = [ops];
+
+  // Copia de trabajo: cada operación ve el resultado de las anteriores.
+  const work = new Map(tasks.map((t) => [t.id, { ...t }]));
+  const patch = (id: string, field: EditableField, value: unknown) => {
+    const t = work.get(id)!;
+    const before = (t as unknown as Record<string, unknown>)[field];
+    if (before === value) return;
+    (t as unknown as Record<string, unknown>)[field] = value;
+    const p = plan.patches.get(id) ?? {};
+    (p as Record<string, unknown>)[field] = value;
+    plan.patches.set(id, p);
+    plan.lines.push(`${t.name} · ${field}: ${show(before)} → ${show(value)}`);
+  };
+  const find = (op: Record<string, unknown>, where: string) => {
+    if (typeof op.id === "string") {
+      if (work.has(op.id)) return op.id;
+      plan.errors.push(`${where}: no hay proyecto con id ${op.id}`);
+      return null;
+    }
+    const hits = [...work.values()].filter((t) => sameName(t.name, op.match as string));
+    if (hits.length === 1) return hits[0].id;
+    plan.errors.push(
+      hits.length
+        ? `${where}: hay ${hits.length} proyectos llamados "${op.match}", usa "id"`
+        : `${where}: no encontré "${op.match}"`
+    );
+    return null;
+  };
+
+  (ops as unknown[]).forEach((raw, i) => {
+    const where = `#${i + 1}`;
+    if (!raw || typeof raw !== "object") {
+      plan.errors.push(`${where}: cada operación es un objeto`);
+      return;
+    }
+    const op = raw as Record<string, unknown>;
+    switch (op.op) {
+      case "set": {
+        const id = find(op, where);
+        if (!id || !op.set || typeof op.set !== "object") {
+          if (id) plan.errors.push(`${where}: falta "set" con los campos a cambiar`);
+          return;
+        }
+        const fields = checkFields(op.set as Record<string, unknown>, hasHandoff, where, plan.errors);
+        Object.entries(fields).forEach(([f, v]) => patch(id, f as EditableField, v));
+        return;
+      }
+      case "note": {
+        const id = find(op, where);
+        if (!id) return;
+        if (typeof op.text !== "string" || !op.text.trim()) {
+          plan.errors.push(`${where}: falta "text"`);
+          return;
+        }
+        const date = typeof op.date === "string" ? op.date : new Date().toISOString().slice(0, 10);
+        const prev = work.get(id)!.notes ?? "";
+        patch(id, "notes", `${date}: ${op.text.trim()}${prev ? `\n${prev}` : ""}`);
+        return;
+      }
+      case "rename_person": {
+        const from = (Array.isArray(op.from) ? op.from : [op.from]).filter(
+          (x): x is string => typeof x === "string" && !!x.trim()
+        );
+        if (!from.length || typeof op.to !== "string" || !op.to.trim()) {
+          plan.errors.push(`${where}: rename_person necesita "from" y "to"`);
+          return;
+        }
+        const to = op.to.trim();
+        let n = 0;
+        for (const t of work.values()) {
+          if (from.some((f) => sameName(f, t.owner)) && t.owner !== to) {
+            patch(t.id, "owner", to);
+            n++;
+          }
+          if (from.some((f) => sameName(f, t.designer)) && t.designer !== to) {
+            patch(t.id, "designer", to);
+            n++;
+          }
+        }
+        if (!n) plan.lines.push(`${where}: ningún proyecto tenía ${from.join(" / ")}`);
+        return;
+      }
+      case "add": {
+        const fields = checkFields(
+          Object.fromEntries(Object.entries(op).filter(([k]) => k !== "op")),
+          hasHandoff,
+          where,
+          plan.errors
+        );
+        if (!fields.name) {
+          if (!("name" in op)) plan.errors.push(`${where}: add necesita "name"`);
+          return;
+        }
+        if ([...work.values()].some((t) => sameName(t.name, fields.name))) {
+          plan.errors.push(`${where}: ya existe un proyecto llamado "${fields.name}"`);
+          return;
+        }
+        const draft: TaskDraft = {
+          objective_id: null,
+          backlog_id: null,
+          name: fields.name,
+          stage: fields.stage ?? "research",
+          owner: fields.owner ?? null,
+          designer: fields.designer ?? null,
+          priority: fields.priority ?? "med",
+          figma: fields.figma ?? null,
+          notes: fields.notes ?? "",
+        };
+        if (hasHandoff) draft.handoff_date = fields.handoff_date ?? null;
+        plan.adds.push(draft);
+        plan.lines.push(
+          `Nuevo: ${draft.name} · ${draft.stage} · PO ${show(draft.owner)} · diseño ${show(draft.designer)}`
+        );
+        return;
+      }
+      default:
+        plan.errors.push(`${where}: op "${String(op.op)}" no existe (set, note, rename_person, add)`);
+    }
+  });
+  return plan;
+}
+
+function exportJson(tasks: DiscoveryTaskRow[]) {
+  return JSON.stringify(
+    [...tasks]
+      .sort((a, b) => a.stage.localeCompare(b.stage) || a.name.localeCompare(b.name))
+      .map((t) => ({
+        id: t.id,
+        name: t.name,
+        stage: t.stage,
+        owner: t.owner,
+        designer: t.designer,
+        priority: t.priority,
+        handoff_date: t.handoff_date ?? null,
+        figma: t.figma,
+        notes: t.notes,
+        updated_at: t.updated_at,
+      })),
+    null,
+    2
+  );
+}
+
+function BulkUpdateModal({
+  tasks,
+  hasHandoff,
+  onApply,
+  onClose,
+}: {
+  tasks: DiscoveryTaskRow[];
+  hasHandoff: boolean;
+  onApply: (plan: BulkPlan) => Promise<string[]>;
+  onClose: () => void;
+}) {
+  const [mode, setMode] = useState<"apply" | "export">("apply");
+  const [input, setInput] = useState("");
+  const [plan, setPlan] = useState<BulkPlan | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<string | null>(null);
+
+  const preview = () => {
+    setResult(null);
+    setPlan(planBulk(input, tasks, hasHandoff));
+  };
+
+  const apply = async () => {
+    if (!plan || plan.errors.length || busy) return;
+    setBusy(true);
+    const errs = await onApply(plan);
+    setBusy(false);
+    setResult(
+      errs.length
+        ? `Quedaron errores: ${errs.join(" | ")}`
+        : `Listo: ${plan.patches.size} proyectos cambiados, ${plan.adds.length} nuevos.`
+    );
+    setPlan(null);
+    if (!errs.length) setInput("");
+  };
+
+  const changes = plan ? plan.patches.size + plan.adds.length : 0;
+
+  return (
+    <Modal
+      title="Actualizar en bloque"
+      subtitle="Pega operaciones en JSON, revisa la vista previa y aplica"
+      onClose={onClose}
+      width={760}
+    >
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div style={{ display: "flex", gap: 6 }}>
+          <Chip active={mode === "apply"} onClick={() => setMode("apply")}>
+            Aplicar cambios
+          </Chip>
+          <Chip active={mode === "export"} onClick={() => setMode("export")}>
+            Ver datos actuales
+          </Chip>
+        </div>
+
+        {mode === "export" ? (
+          <TextArea
+            aria-label="Datos actuales en JSON"
+            readOnly
+            value={exportJson(tasks)}
+            rows={18}
+            style={{ fontFamily: "ui-monospace, monospace", fontSize: 11 }}
+          />
+        ) : (
+          <>
+            <TextArea
+              aria-label="Operaciones en JSON"
+              value={input}
+              onChange={(e) => {
+                setInput(e.target.value);
+                setPlan(null);
+              }}
+              rows={10}
+              placeholder={`[\n  {"op": "set", "match": "Onboarding Chile", "set": {"owner": "Jacobo Arango Giraldo"}},\n  {"op": "note", "match": "Onboarding Chile", "text": "Arrancó research"},\n  {"op": "rename_person", "from": ["Jacobo Arango"], "to": "Jacobo Arango Giraldo"},\n  {"op": "add", "name": "triiBlack", "stage": "research", "owner": "Nicolas"}\n]`}
+              style={{ fontFamily: "ui-monospace, monospace", fontSize: 11.5 }}
+            />
+            <div style={{ fontSize: 11, color: "rgb(var(--fg-3))" }}>
+              Operaciones: set, note, rename_person, add. Campos: {EDITABLE.join(", ")}
+              {hasHandoff ? "" : " (handoff_date aún no existe en la base)"}.
+            </div>
+
+            {plan && (
+              <div
+                data-testid="bulk-preview"
+                style={{
+                  maxHeight: 260,
+                  overflow: "auto",
+                  padding: 10,
+                  background: "rgb(var(--surface-0))",
+                  border: "1px solid rgb(var(--surface-2))",
+                  borderRadius: 8,
+                  fontSize: 11.5,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 4,
+                }}
+              >
+                {plan.errors.map((e, i) => (
+                  <div key={`e${i}`} style={{ color: "rgb(var(--red))" }}>
+                    {e}
+                  </div>
+                ))}
+                {plan.lines.map((l, i) => (
+                  <div key={`l${i}`} style={{ color: "rgb(var(--fg-2))" }}>
+                    {l}
+                  </div>
+                ))}
+                {!plan.errors.length && !changes && (
+                  <div style={{ color: "rgb(var(--fg-3))" }}>No hay cambios.</div>
+                )}
+              </div>
+            )}
+
+            {result && (
+              <div data-testid="bulk-result" style={{ fontSize: 12, color: "rgb(var(--fg-2))" }}>
+                {result}
+              </div>
+            )}
+
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <GhostButton onClick={preview}>Vista previa</GhostButton>
+              <PrimaryButton
+                onClick={apply}
+                disabled={!plan || plan.errors.length > 0 || changes === 0 || busy}
+              >
+                {busy ? "Aplicando…" : `Aplicar ${changes || ""} cambio${changes === 1 ? "" : "s"}`}
+              </PrimaryButton>
+            </div>
+          </>
+        )}
+      </div>
+    </Modal>
   );
 }
 
@@ -582,473 +1666,6 @@ function BacklogPickerModal({
   );
 }
 
-// ── Summary strip ──────────────────────────────────────────
-
-function DiscoverySummary({ tasks }: { tasks: DiscoveryTaskRow[] }) {
-  const byStage: Record<string, number> = {};
-  DISCOVERY_STAGES.forEach((s) => (byStage[s.id] = 0));
-  tasks.forEach((t) => (byStage[t.stage] = (byStage[t.stage] || 0) + 1));
-
-  return (
-    <div
-      style={{
-        display: "grid",
-        gridTemplateColumns: "auto repeat(4, 1fr)",
-        borderBottom: "1px solid rgb(var(--surface-2))",
-      }}
-    >
-      <div style={{ padding: "14px 20px" }}>
-        <div
-          style={{
-            fontSize: 10.5,
-            color: "rgb(var(--fg-3))",
-            fontWeight: 500,
-            letterSpacing: "0.06em",
-            textTransform: "uppercase",
-          }}
-        >
-          Items en discovery
-        </div>
-        <div
-          style={{
-            fontSize: 26,
-            fontWeight: 700,
-            marginTop: 4,
-            color: "rgb(var(--fg))",
-            letterSpacing: "-0.02em",
-            fontVariantNumeric: "tabular-nums",
-          }}
-        >
-          {tasks.length}
-        </div>
-      </div>
-      {DISCOVERY_STAGES.map((s) => {
-        const tone = STAGE_TONES[s.id];
-        return (
-          <div
-            key={s.id}
-            style={{ padding: "14px 20px", borderLeft: "1px solid rgb(var(--surface-2))" }}
-          >
-            <div
-              style={{
-                fontSize: 10.5,
-                color: "rgb(var(--fg-3))",
-                fontWeight: 500,
-                letterSpacing: "0.06em",
-                textTransform: "uppercase",
-                display: "flex",
-                alignItems: "center",
-                gap: 6,
-              }}
-            >
-              <span style={{ width: 7, height: 7, borderRadius: "50%", background: tone }} />
-              {s.label}
-            </div>
-            <div
-              style={{
-                fontSize: 26,
-                fontWeight: 700,
-                marginTop: 4,
-                color: "rgb(var(--fg))",
-                letterSpacing: "-0.02em",
-                fontVariantNumeric: "tabular-nums",
-              }}
-            >
-              {byStage[s.id] || 0}
-            </div>
-            <div style={{ fontSize: 10, color: "rgb(var(--fg-4))", marginTop: 2 }}>{s.desc}</div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-// ── Objectives overview (PO / Design editable) ─────────────
-
-function InlinePerson({
-  value,
-  placeholder,
-  onCommit,
-}: {
-  value: string | null;
-  placeholder: string;
-  onCommit: (v: string | null) => void;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [local, setLocal] = useState(value ?? "");
-
-  if (!editing) {
-    return (
-      <button
-        onClick={() => {
-          setLocal(value ?? "");
-          setEditing(true);
-        }}
-        title="Click para editar"
-        style={{
-          background: "transparent",
-          border: "none",
-          padding: 0,
-          fontFamily: "inherit",
-          fontSize: "inherit",
-          color: value ? "rgb(var(--fg-2))" : "rgb(var(--red))",
-          fontWeight: 600,
-          cursor: "pointer",
-          borderBottom: "1px dashed rgb(var(--surface-2))",
-        }}
-      >
-        {value || placeholder}
-      </button>
-    );
-  }
-  return (
-    <input
-      value={local}
-      autoFocus
-      onChange={(e) => setLocal(e.target.value)}
-      onBlur={() => {
-        setEditing(false);
-        const v = local.trim();
-        if (v !== (value ?? "")) onCommit(v || null);
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-        if (e.key === "Escape") {
-          setLocal(value ?? "");
-          setEditing(false);
-        }
-      }}
-      style={{
-        background: "rgb(var(--surface-2))",
-        border: "none",
-        outline: "none",
-        borderRadius: 3,
-        padding: "1px 4px",
-        fontFamily: "inherit",
-        fontSize: "inherit",
-        color: "rgb(var(--fg))",
-        fontWeight: 600,
-        width: 90,
-      }}
-    />
-  );
-}
-
-function ObjectivesOverview({
-  objectives,
-  tasks,
-  onPatch,
-  onPatchCatalog,
-}: {
-  objectives: DiscoveryObjectiveRow[];
-  tasks: DiscoveryTaskRow[];
-  onPatch: (id: string, patch: Partial<DiscoveryObjectiveRow>) => void;
-  onPatchCatalog: (id: string, patch: Partial<ObjectiveRow>) => void;
-}) {
-  const { colorOf, objectives: catalog } = useObjectives();
-  const catByNum = useMemo(() => new Map(catalog.map((o) => [o.num, o])), [catalog]);
-
-  return (
-    <div style={{ padding: "18px 28px 0" }}>
-      <div style={{ marginBottom: 10 }}>
-        <div style={{ fontSize: 13, fontWeight: 700 }}>Objetivos estratégicos</div>
-        <div style={{ fontSize: 11, color: "rgb(var(--fg-3))", marginTop: 2 }}>
-          Desde el catálogo del tab Admin · click en PO / Design para reasignar
-        </div>
-      </div>
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fill, minmax(250px, 1fr))",
-          gap: 8,
-        }}
-      >
-        {objectives.map((o) => {
-          const c = colorOf(o.obj_num);
-          const cat = catByNum.get(o.obj_num);
-          // Contenido desde el catálogo (Admin); fallback a los campos del ciclo
-          // para cards viejas que aún guardan su propia descripción/métrica.
-          const desc = cat?.short_description?.trim() || o.description;
-          const metric =
-            cat?.metric?.trim() ||
-            [o.metric, o.target && o.target !== "—" ? o.target : ""]
-              .filter((s) => s && s !== "—")
-              .join(" · ");
-          const taskCount = tasks.filter((t) => t.objective_id === o.id).length;
-          // PO / Diseño: del catálogo (Admin) cuando el objetivo existe ahí;
-          // los edits inline escriben allá. Fallback: la card del ciclo.
-          const po = cat ? cat.po || null : o.po;
-          const designer = cat ? cat.designer || null : o.designer;
-          const commitPo = (v: string | null) =>
-            cat ? onPatchCatalog(cat.id, { po: v ?? "" }) : onPatch(o.id, { po: v });
-          const commitDesigner = (v: string | null) =>
-            cat ? onPatchCatalog(cat.id, { designer: v ?? "" }) : onPatch(o.id, { designer: v });
-          return (
-            <div
-              key={o.id}
-              title={o.context ?? undefined}
-              style={{
-                background: "rgb(var(--surface-1))",
-                border: "1px solid rgb(var(--surface-2))",
-                borderLeft: `3px solid ${c}`,
-                borderRadius: 7,
-                padding: "10px 12px",
-                display: "flex",
-                flexDirection: "column",
-                gap: 6,
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "baseline", gap: 7 }}>
-                {o.obj_num < 90 && (
-                  <span
-                    style={{
-                      fontSize: 9,
-                      fontWeight: 700,
-                      letterSpacing: "0.07em",
-                      color: c,
-                      textTransform: "uppercase",
-                      flexShrink: 0,
-                    }}
-                  >
-                    Obj. {o.obj_num}
-                  </span>
-                )}
-                <span
-                  style={{
-                    fontSize: 12,
-                    fontWeight: 700,
-                    color: o.obj_num >= 90 ? c : "rgb(var(--fg))",
-                    letterSpacing: "-0.005em",
-                    lineHeight: 1.2,
-                    whiteSpace: "nowrap",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                  }}
-                >
-                  {o.short_name}
-                </span>
-                <span
-                  style={{
-                    marginLeft: "auto",
-                    fontSize: 10,
-                    color: "rgb(var(--fg-4))",
-                    fontVariantNumeric: "tabular-nums",
-                    flexShrink: 0,
-                  }}
-                >
-                  {taskCount} task{taskCount === 1 ? "" : "s"}
-                </span>
-              </div>
-
-              {desc && (
-                <div
-                  style={{
-                    fontSize: 10.5,
-                    color: "rgb(var(--fg-3))",
-                    lineHeight: 1.45,
-                    display: "-webkit-box",
-                    WebkitLineClamp: 2,
-                    WebkitBoxOrient: "vertical" as React.CSSProperties["WebkitBoxOrient"],
-                    overflow: "hidden",
-                  }}
-                >
-                  {desc}
-                </div>
-              )}
-
-              {metric && (
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "baseline",
-                    gap: 6,
-                    fontSize: 10.5,
-                    fontWeight: 600,
-                    color: "rgb(var(--fg-2))",
-                  }}
-                >
-                  <span style={{ color: c, flexShrink: 0 }}>◆</span>
-                  <span
-                    style={{
-                      whiteSpace: "nowrap",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                    }}
-                    title={metric}
-                  >
-                    {metric}
-                  </span>
-                </div>
-              )}
-
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                  fontSize: 10,
-                  color: "rgb(var(--fg-3))",
-                  marginTop: "auto",
-                  paddingTop: 6,
-                  borderTop: "1px solid rgb(var(--surface-2) / 0.6)",
-                }}
-              >
-                <span>
-                  PO{" "}
-                  <InlinePerson value={po} placeholder="sin asignar" onCommit={commitPo} />
-                </span>
-                <span style={{ color: "rgb(var(--fg-4))" }}>·</span>
-                <span>
-                  Design{" "}
-                  <InlinePerson
-                    value={designer}
-                    placeholder="sin asignar"
-                    onCommit={commitDesigner}
-                  />
-                </span>
-                {o.context && (
-                  <span
-                    style={{ marginLeft: "auto", color: "rgb(var(--yellow))", flexShrink: 0 }}
-                    title={o.context}
-                  >
-                    ⚠
-                  </span>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-// ── Kanban ─────────────────────────────────────────────────
-
-function KanbanColumn({
-  stage,
-  tasks,
-  objById,
-  onAdd,
-  onOpen,
-}: {
-  stage: DiscoveryStage;
-  tasks: DiscoveryTaskRow[];
-  objById: Map<string, DiscoveryObjectiveRow>;
-  onAdd: () => void;
-  onOpen: (t: DiscoveryTaskRow) => void;
-}) {
-  const tone = STAGE_TONES[stage.id];
-  const { setNodeRef, isOver } = useDroppable({ id: stage.id });
-
-  return (
-    <div
-      ref={setNodeRef}
-      style={{
-        background: isOver ? "rgb(var(--surface-1))" : "rgb(var(--surface-0))",
-        borderRadius: 8,
-        border: isOver ? `1px solid ${tone}` : "1px solid rgb(var(--surface-2))",
-        display: "flex",
-        flexDirection: "column",
-        minHeight: 400,
-        transition: "background 0.12s ease, border-color 0.12s ease",
-      }}
-    >
-      <div
-        style={{
-          padding: "11px 14px",
-          borderBottom: "1px solid rgb(var(--surface-2))",
-          display: "flex",
-          alignItems: "center",
-          gap: 8,
-        }}
-      >
-        <span style={{ width: 8, height: 8, borderRadius: "50%", background: tone }} />
-        <span
-          style={{
-            fontSize: 11.5,
-            fontWeight: 700,
-            letterSpacing: "-0.005em",
-            color: "rgb(var(--fg))",
-          }}
-        >
-          {stage.label}
-        </span>
-        <span
-          style={{
-            fontSize: 10.5,
-            color: "rgb(var(--fg-4))",
-            fontVariantNumeric: "tabular-nums",
-          }}
-        >
-          {tasks.length}
-        </span>
-        <div style={{ flex: 1 }} />
-        <button
-          onClick={onAdd}
-          aria-label={`Agregar item en ${stage.label}`}
-          title={`Agregar item en ${stage.label}`}
-          style={{
-            width: 20,
-            height: 20,
-            borderRadius: 4,
-            border: "none",
-            background: "transparent",
-            color: "rgb(var(--fg-4))",
-            fontSize: 14,
-            cursor: "pointer",
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.background = "rgb(var(--surface-2))";
-            e.currentTarget.style.color = "rgb(var(--fg))";
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.background = "transparent";
-            e.currentTarget.style.color = "rgb(var(--fg-4))";
-          }}
-        >
-          +
-        </button>
-      </div>
-      <div
-        style={{
-          padding: 10,
-          display: "flex",
-          flexDirection: "column",
-          gap: 8,
-          flex: 1,
-        }}
-      >
-        {tasks.length === 0 ? (
-          <div
-            style={{
-              fontSize: 10.5,
-              color: "rgb(var(--fg-4))",
-              fontStyle: "italic",
-              padding: "20px 6px",
-              textAlign: "center",
-            }}
-          >
-            {isOver ? "Suelta aquí" : "Sin items"}
-          </div>
-        ) : (
-          tasks.map((t) => (
-            <DraggableTaskCard
-              key={t.id}
-              task={t}
-              obj={t.objective_id ? objById.get(t.objective_id) : undefined}
-              onOpen={onOpen}
-            />
-          ))
-        )}
-      </div>
-    </div>
-  );
-}
 
 function FigmaIcon({ size = 11 }: { size?: number }) {
   return (
@@ -1059,439 +1676,5 @@ function FigmaIcon({ size = 11 }: { size?: number }) {
       <path d="M12 0h4a4 4 0 0 1 0 8h-4V0z" fill="#FF7262" />
       <path d="M20 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0z" fill="#1ABCFE" />
     </svg>
-  );
-}
-
-function Avatar({ name, label }: { name: string | null; label: string }) {
-  if (!name) {
-    return (
-      <div
-        title={`${label} — sin asignar`}
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          gap: 4,
-          fontSize: 10,
-          color: "rgb(var(--fg-4))",
-        }}
-      >
-        <span
-          style={{
-            width: 18,
-            height: 18,
-            borderRadius: "50%",
-            background: "transparent",
-            border: "1px dashed rgb(var(--surface-2))",
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-            fontSize: 9,
-            color: "rgb(var(--fg-4))",
-          }}
-        >
-          ?
-        </span>
-        <span style={{ fontSize: 9.5 }}>{label}</span>
-      </div>
-    );
-  }
-  const initials = name
-    .split(" ")
-    .map((w) => w[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
-  return (
-    <div
-      title={`${label}: ${name}`}
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 5,
-        fontSize: 10,
-        color: "rgb(var(--fg-2))",
-      }}
-    >
-      <span
-        style={{
-          width: 18,
-          height: 18,
-          borderRadius: "50%",
-          background: "rgb(var(--surface-2))",
-          display: "inline-flex",
-          alignItems: "center",
-          justifyContent: "center",
-          fontSize: 9,
-          fontWeight: 700,
-          color: "rgb(var(--fg))",
-        }}
-      >
-        {initials}
-      </span>
-      <span style={{ fontSize: 10 }}>{name.split(" ")[0]}</span>
-    </div>
-  );
-}
-
-function DraggableTaskCard({
-  task,
-  obj,
-  onOpen,
-}: {
-  task: DiscoveryTaskRow;
-  obj: DiscoveryObjectiveRow | undefined;
-  onOpen: (t: DiscoveryTaskRow) => void;
-}) {
-  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
-    id: task.id,
-  });
-  const { colorOf } = useObjectives();
-  const c = obj ? colorOf(obj.obj_num) : "rgb(var(--fg-4))";
-  const pri = PRIORITY_TONES[task.priority] || PRIORITY_TONES.med;
-  const figmaUrl = task.figma && task.figma !== "#" ? task.figma : null;
-  const hasFigma = !!figmaUrl;
-
-  return (
-    <div
-      ref={setNodeRef}
-      {...attributes}
-      {...listeners}
-      onClick={() => {
-        if (!isDragging) onOpen(task);
-      }}
-      style={{
-        background: "rgb(var(--surface-1))",
-        border: "1px solid rgb(var(--surface-2))",
-        borderLeft: `3px solid ${c}`,
-        borderRadius: 6,
-        padding: "10px 12px 10px 13px",
-        display: "flex",
-        flexDirection: "column",
-        gap: 7,
-        cursor: isDragging ? "grabbing" : "grab",
-        transform: CSS.Translate.toString(transform),
-        opacity: isDragging ? 0.85 : 1,
-        zIndex: isDragging ? 20 : undefined,
-        position: isDragging ? "relative" : undefined,
-        boxShadow: isDragging ? "0 10px 28px rgba(0,0,0,0.45)" : undefined,
-        touchAction: "none",
-      }}
-    >
-      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-        <span
-          style={{
-            fontSize: 9,
-            fontWeight: 700,
-            letterSpacing: "0.06em",
-            color: c,
-            textTransform: "uppercase",
-          }}
-        >
-          {!obj ? "Sin objetivo" : obj.obj_num >= 90 ? obj.short_name : `OBJ. ${obj.obj_num}`}
-        </span>
-        {task.backlog_id && (
-          <span
-            title="Linkeada al backlog — mover esta task actualiza su status allá"
-            style={{
-              fontSize: 8.5,
-              fontWeight: 700,
-              letterSpacing: "0.05em",
-              color: "rgb(var(--fg-3))",
-              background: "rgb(var(--surface-2))",
-              padding: "1px 5px",
-              borderRadius: 3,
-              textTransform: "uppercase",
-              flexShrink: 0,
-            }}
-          >
-            Backlog
-          </span>
-        )}
-        <span
-          style={{
-            fontSize: 9.5,
-            color: "rgb(var(--fg-4))",
-            whiteSpace: "nowrap",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            flex: 1,
-          }}
-        >
-          {obj && obj.obj_num < 90 ? obj.short_name : ""}
-        </span>
-        <span
-          title={`Prioridad ${pri.label}`}
-          style={{
-            width: 6,
-            height: 6,
-            borderRadius: "50%",
-            background: pri.c,
-            flexShrink: 0,
-          }}
-        />
-      </div>
-
-      <div
-        style={{
-          fontSize: 12,
-          fontWeight: 600,
-          color: "rgb(var(--fg))",
-          lineHeight: 1.35,
-          letterSpacing: "-0.003em",
-        }}
-      >
-        {task.name}
-      </div>
-
-      {task.notes && (
-        <div style={{ fontSize: 10.5, color: "rgb(var(--fg-3))", lineHeight: 1.4 }}>
-          {task.notes}
-        </div>
-      )}
-
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 2 }}>
-        <div style={{ display: "flex", gap: 6, alignItems: "center", flex: 1, minWidth: 0 }}>
-          <Avatar name={task.owner} label="PO" />
-          <Avatar name={task.designer} label="Des" />
-        </div>
-        {hasFigma ? (
-          <a
-            href={figmaUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={(e) => e.stopPropagation()}
-            onPointerDown={(e) => e.stopPropagation()}
-            title="Abrir en Figma"
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 5,
-              padding: "4px 8px",
-              fontSize: 10,
-              fontWeight: 600,
-              background: "rgb(var(--surface-2))",
-              color: "rgb(var(--fg-2))",
-              borderRadius: 4,
-              textDecoration: "none",
-              cursor: "pointer",
-              flexShrink: 0,
-            }}
-          >
-            <FigmaIcon />
-            Figma
-          </a>
-        ) : (
-          <span
-            title="Sin archivo de Figma"
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 5,
-              padding: "4px 8px",
-              fontSize: 10,
-              fontWeight: 600,
-              color: "rgb(var(--fg-4))",
-              borderRadius: 4,
-              border: "1px dashed rgb(var(--surface-2))",
-              flexShrink: 0,
-            }}
-          >
-            <span
-              style={{
-                width: 11,
-                height: 11,
-                borderRadius: "50%",
-                border: "1px dashed rgb(var(--fg-4))",
-                display: "inline-block",
-              }}
-            />
-            Figma
-          </span>
-        )}
-      </div>
-    </div>
-  );
-}
-
-// ── Task form (create / edit) ──────────────────────────────
-
-type TaskDraft = Omit<
-  DiscoveryTaskRow,
-  "id" | "cycle_id" | "created_at" | "updated_at" | "position"
->;
-
-function TaskFormModal({
-  target,
-  objectives,
-  knownPeople,
-  onClose,
-  onCreate,
-  onPatch,
-  onDelete,
-}: {
-  target: TaskFormTarget;
-  objectives: DiscoveryObjectiveRow[];
-  knownPeople: string[];
-  onClose: () => void;
-  onCreate: (draft: TaskDraft) => Promise<boolean>;
-  onPatch: (id: string, patch: Partial<DiscoveryTaskRow>) => void;
-  onDelete: (id: string) => void;
-}) {
-  const { task } = target;
-  const [name, setName] = useState(task?.name ?? "");
-  // "" = sin objetivo. Al editar se respeta el valor actual (incluido null).
-  const [objectiveId, setObjectiveId] = useState(
-    task ? task.objective_id ?? "" : objectives[0]?.id ?? ""
-  );
-  const [stage, setStage] = useState<DiscoveryStageId>(task?.stage ?? target.stage);
-  const [owner, setOwner] = useState(task?.owner ?? "");
-  const [designer, setDesigner] = useState(task?.designer ?? "");
-  const [priority, setPriority] = useState<DiscoveryPriority>(task?.priority ?? "med");
-  const [figma, setFigma] = useState(task?.figma ?? "");
-  const [notes, setNotes] = useState(task?.notes ?? "");
-  const [saving, setSaving] = useState(false);
-
-  const valid = name.trim().length > 0;
-
-  const submit = async () => {
-    if (!valid || saving) return;
-    setSaving(true);
-    const draft: TaskDraft = {
-      objective_id: objectiveId || null,
-      backlog_id: task?.backlog_id ?? null,
-      name: name.trim(),
-      stage,
-      owner: owner.trim() || null,
-      designer: designer.trim() || null,
-      priority,
-      figma: figma.trim() || null,
-      notes: notes.trim(),
-    };
-    if (task) {
-      onPatch(task.id, draft);
-      setSaving(false);
-      onClose();
-      return;
-    }
-    const ok = await onCreate(draft);
-    setSaving(false);
-    if (ok) onClose();
-  };
-
-  return (
-    <Modal
-      title={task ? "Editar item" : "Nuevo item de discovery"}
-      subtitle={task ? task.name : "Se agrega al tablero de discovery"}
-      onClose={onClose}
-      width={540}
-    >
-      <datalist id="known-people">
-        {knownPeople.map((p) => (
-          <option key={p} value={p} />
-        ))}
-      </datalist>
-      <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-        <Field label="Nombre">
-          <TextInput
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Historial de órdenes — web/app"
-            autoFocus
-          />
-        </Field>
-        <div style={{ display: "flex", gap: 12 }}>
-          <Field label="Objetivo" flex={2}>
-            <Select value={objectiveId} onChange={(e) => setObjectiveId(e.target.value)}>
-              {objectives.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.obj_num >= 90 ? o.short_name : `Obj. ${o.obj_num} — ${o.short_name}`}
-                </option>
-              ))}
-              <option value="">Sin objetivo</option>
-            </Select>
-          </Field>
-          <Field label="Etapa">
-            <Select value={stage} onChange={(e) => setStage(e.target.value as DiscoveryStageId)}>
-              {DISCOVERY_STAGES.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.label}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Prioridad">
-            <Select
-              value={priority}
-              onChange={(e) => setPriority(e.target.value as DiscoveryPriority)}
-            >
-              <option value="high">Alta</option>
-              <option value="med">Media</option>
-              <option value="low">Baja</option>
-            </Select>
-          </Field>
-        </div>
-        <div style={{ display: "flex", gap: 12 }}>
-          <Field label="PO responsable">
-            <TextInput
-              value={owner}
-              onChange={(e) => setOwner(e.target.value)}
-              placeholder="Juanita"
-              list="known-people"
-            />
-          </Field>
-          <Field label="Diseño">
-            <TextInput
-              value={designer}
-              onChange={(e) => setDesigner(e.target.value)}
-              placeholder="Jael"
-              list="known-people"
-            />
-          </Field>
-        </div>
-        <Field label="Link de Figma (opcional)">
-          <TextInput
-            value={figma}
-            onChange={(e) => setFigma(e.target.value)}
-            placeholder="https://www.figma.com/design/…"
-          />
-        </Field>
-        <Field label="Updates / notas">
-          <TextArea
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="Estado actual, decisiones, contexto…"
-            rows={3}
-          />
-        </Field>
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            gap: 8,
-            marginTop: 4,
-          }}
-        >
-          {task ? (
-            <DangerConfirmButton
-              label="Eliminar item"
-              confirmLabel="Eliminar"
-              onConfirm={() => {
-                onDelete(task.id);
-                onClose();
-              }}
-            />
-          ) : (
-            <span />
-          )}
-          <div style={{ display: "flex", gap: 8 }}>
-            <GhostButton onClick={onClose}>Cancelar</GhostButton>
-            <PrimaryButton onClick={submit} disabled={!valid || saving}>
-              {saving ? "Guardando…" : task ? "Guardar cambios" : "Crear item"}
-            </PrimaryButton>
-          </div>
-        </div>
-      </div>
-    </Modal>
   );
 }

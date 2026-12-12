@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Shell, { TabKey } from "@/components/Shell";
+import Shell, { TABS, TabKey } from "@/components/Shell";
 import EstadoDelCiclo from "@/components/EstadoDelCiclo";
 import DiscoveryTab from "@/components/DiscoveryTab";
 import ReleasesTab from "@/components/ReleasesTab";
@@ -33,6 +33,13 @@ export default function Home() {
   useEffect(() => {
     loadCycle();
   }, [loadCycle]);
+
+  // ?tab=discovery abre directo un tab (útil para links y para Claude).
+  useEffect(() => {
+    const wanted = new URLSearchParams(window.location.search).get("tab")?.toLowerCase();
+    const hit = TABS.find((t) => t.toLowerCase() === wanted);
+    if (hit) setActive(hit);
+  }, []);
 
   // Solo Estado del ciclo depende del ciclo activo; Discovery y Backlog son globales.
   const needsCycle = active === "Estado del ciclo";
